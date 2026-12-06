@@ -79,5 +79,9 @@ public partial class App : Application
 
         _scheduler.SetForeground(true);
         await _importer.ProcessInboxAsync();
+
+        // Travel Vault's last release: offer the new app (at most once a day).
+        var services = IPlatformApplication.Current!.Services;
+        await NewApp.OfferAsync(services.GetRequiredService<HttpClient>(), services.GetRequiredService<Dialogs>());
     }
 }

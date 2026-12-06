@@ -6,6 +6,7 @@
     <Project Path="src/Components/Core.AppUpdater/Core.AppUpdater.csproj" />
     <Project Path="src/Components/Core.Common/Core.Common.csproj" />
     <Project Path="src/Components/Core.Documents/Core.Documents.csproj" />
+    <Project Path="src/Components/Core.Handover/Core.Handover.csproj" />
     <Project Path="src/Components/Core.Duplicates/Core.Duplicates.csproj" />
     <Project Path="src/Components/Core.Families/Core.Families.csproj" />
     <Project Path="src/Components/Core.Parsing/Core.Parsing.csproj" />

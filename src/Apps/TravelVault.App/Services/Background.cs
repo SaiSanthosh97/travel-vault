@@ -12,9 +12,9 @@ public sealed class ReminderService(VaultHost host, AppSettings settings)
 
     public async Task ReplanAsync()
     {
-        if (!host.IsOpen)
+        if (!host.IsOpen || NewApp.Moved)
         {
-            return;
+            return; // after the hand-over the new app does the reminders
         }
 
         await _gate.WaitAsync();
@@ -89,7 +89,7 @@ public sealed class SyncScheduler(VaultHost host, ReminderService reminders)
     /// <summary>The background job (also runs with no screen, after the vault opens itself).</summary>
     public async Task BackgroundAsync(CancellationToken cancellationToken)
     {
-        if (!await host.EnsureOpenAsync())
+        if (NewApp.Moved || !await host.EnsureOpenAsync())
         {
             return;
         }
@@ -105,6 +105,11 @@ public sealed class SyncScheduler(VaultHost host, ReminderService reminders)
 
     private async Task<SyncReport> RunAsync(bool fullSync)
     {
+        if (NewApp.Moved)
+        {
+            return SyncReport.Empty; // the new app is this phone in the family now: never sync again
+        }
+
         if (!host.IsOpen || Connectivity.Current.NetworkAccess != NetworkAccess.Internet)
         {
             if (host.IsOpen && !fullSync)

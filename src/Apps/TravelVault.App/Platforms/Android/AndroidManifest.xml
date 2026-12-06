@@ -34,6 +34,9 @@
 	<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
 	<queries>
+		<!-- The new app Travel Vault moved into (its signing certificate is checked before anything is handed over). -->
+		<package android:name="io.github.saisanthosh97.hometracker" />
+		<package android:name="io.github.saisanthosh97.hometracker.preview" />
 		<intent>
 			<action android:name="android.media.action.IMAGE_CAPTURE" />
 		</intent>

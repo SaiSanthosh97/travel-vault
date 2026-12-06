@@ -10,6 +10,12 @@ public sealed class StartViewModel(VaultHost host, LockService lockService, Upda
 {
     public async Task RouteAsync()
     {
+        if (NewApp.Moved)
+        {
+            await Nav.GoAsync("//moved"); // handed over to the new app
+            return;
+        }
+
         if (!host.IsSetUp)
         {
             await Nav.GoAsync("//welcome");

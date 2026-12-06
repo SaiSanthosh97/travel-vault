@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Travel Vault's last release: hands everything on this phone over to the app it became part of. -->
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Core.Sync\Core.Sync.csproj" />
+  </ItemGroup>
+
+</Project>
