@@ -54,7 +54,7 @@ Every record change is a `SignedChange { type, id, familyId, version, author, pa
 away = last sync > 11 h ago (or never)
 1. fetch new messages from the family topic (and old topics kept 3 days after a rotation)
    for each: pick key by epoch → decrypt → skip own → (join: special) → sender must be an ACTIVE member
-             → signature must verify → seq must be higher than the last seen from that sender (replay check)
+             → signature must verify → seq must be new from that sender (replay check: a window of the last 256 numbers per key, any order)
              → observe its HLC → handle by kind
 2. lead admin: rotate keys if someone left
 3. admin: read join requests on open remote-invite topics
@@ -154,7 +154,7 @@ Join (both kinds), forged remote join, rejected join, documents and files reachi
 A: Each phone holds the whole vault. Changes are signed by the author's device key, encrypted with the family key, and posted to a free store-and-forward relay. The others poll it every 15 minutes or so. The relay only ever sees ciphertext and forgets it after about 12 hours. If a phone was away longer, it asks for a republish and any family phone answers with the original signed changes.
 
 **Q: What stops someone who learns the topic name from injecting data?**
-A: Messages must decrypt with the family key, be signed by a current member's device key, and carry a sequence number higher than the last one seen from that member. Junk, wrong-key messages and replays are all dropped silently (tested).
+A: Messages must decrypt with the family key, be signed by a current member's device key, and carry a sequence number not yet seen from that member. Junk, wrong-key messages and replays are all dropped silently (tested).
 
 **Q: How do you remove someone from an end-to-end encrypted group?**
 A: Key rotation. The member who removes them generates a new key and a new topic and seals the key individually to each remaining member's public key. The announcement goes out on the old topic, so everyone can receive it, but only the remaining members can open their sealed key. The removed phone stays on the dead topic with the old key. Data it already had can't be recalled, and the UI says so honestly.

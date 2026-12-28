@@ -300,15 +300,22 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
             return;
         }
 
-        // Replay protection: every phone numbers its messages; an old number (under the same key) is a replay.
-        var seqKey = Keys.TheirSeq(ctx.Family.Id, envelope.From, epoch.Value);
-        var seen = await _settings.GetAsync(seqKey, ct) is null ? Keys.TheirSeqBefore(ctx.Family.Id, envelope.From) : seqKey;
-        if (envelope.Seq <= await _settings.GetLongAsync(seen, ct))
+        // Replay protection: every phone numbers its messages, and each number is accepted once per key (in any order).
+        var windowKey = Keys.TheirWindow(ctx.Family.Id, envelope.From, epoch.Value);
+        var window = await _settings.GetJsonAsync<ReplayWindow>(windowKey, ct);
+        if (window is null)
+        {
+            var seqKey = Keys.TheirSeq(ctx.Family.Id, envelope.From, epoch.Value);
+            var old = await _settings.GetLongAsync(await _settings.GetAsync(seqKey, ct) is null ? Keys.TheirSeqBefore(ctx.Family.Id, envelope.From) : seqKey, ct);
+            window = new ReplayWindow { Floor = old, Max = old };
+        }
+
+        if (!window.Accept(envelope.Seq))
         {
             return;
         }
 
-        await _settings.SetLongAsync(seqKey, envelope.Seq, ct);
+        await _settings.SetJsonAsync(windowKey, window, ct);
         await _settings.SetTimeAsync(Keys.Seen(ctx.Family.Id, envelope.From), _session.Now, ct);
         if (HybridTimestamp.TryParse(envelope.Sent, out var sent))
         {

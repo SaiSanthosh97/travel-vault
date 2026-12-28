@@ -644,6 +644,30 @@ public sealed class FamilySyncTests : IDisposable
     }
 
     [Fact]
+    public async Task Two_messages_the_relay_returns_in_the_wrong_order_are_both_applied()
+    {
+        // ntfy.sh can return two messages sent in the same second in either order (seen with Family Lists).
+        var (mom, dad, family) = await FamilyOfTwoAsync();
+        var bus = await mom.ImportAsync(family.Id, "bus-ticket.txt");
+        await Rounds(mom, dad);
+        async Task RenameAsync(string name)
+        {
+            var mine = (await mom.DocumentService.GetAsync(bus.Id))!;
+            mine.Title = name;
+            await mom.DocumentService.UpdateAsync(mine, [TravelDocument.Fields.Title]);
+            await mom.Sync.FlushAsync(family.Id);
+        }
+
+        await RenameAsync("Bus home");
+        await mom.Travelers.CreateAsync(family.Id, "Grandma");
+        await mom.Sync.FlushAsync(family.Id);
+        _relay.SwapLastTwo(family.RelayTopic);
+        await dad.SyncAsync();
+        Assert.Equal("Bus home", (await dad.DocumentService.GetAsync(bus.Id))!.Title);
+        Assert.Empty(dad.Failures);
+    }
+
+    [Fact]
     public async Task Removing_someone_without_internet_changes_nothing()
     {
         var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();

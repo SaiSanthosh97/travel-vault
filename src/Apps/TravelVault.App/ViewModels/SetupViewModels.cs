@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using TravelVault.App.Resources.Strings;
 using TravelVault.App.Services;
 using TravelVault.App.Views;
+using TravelVault.Device.Files;
 using TravelVault.Core.Backup;
 
 namespace TravelVault.App.ViewModels;
@@ -53,8 +54,14 @@ public sealed partial class WelcomeViewModel(VaultHost host, AppSettings setting
     [RelayCommand]
     private async Task RestoreAsync()
     {
-        if (await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = AppResources.Restore_Title }) is not { } file
-            || await PasswordPage.AskAsync(choose: false) is not { } password)
+        if (!await dialogs.ConfirmAsync(AppResources.Restore_Title, AppResources.Restore_Where, AppResources.Restore_Choose)
+            || Platform.CurrentActivity is not { } activity)
+        {
+            return;
+        }
+
+        await using var picked = await DownloadsPicker.PickAsync(activity);
+        if (picked is null || await PasswordPage.AskAsync(choose: false) is not { } password)
         {
             return;
         }
@@ -64,7 +71,6 @@ public sealed partial class WelcomeViewModel(VaultHost host, AppSettings setting
         try
         {
             // Copied first: a file from Google Drive can't be read back and forth.
-            await using (var picked = await file.OpenReadAsync())
             await using (var copy = File.Create(path))
             {
                 await picked.CopyToAsync(copy);

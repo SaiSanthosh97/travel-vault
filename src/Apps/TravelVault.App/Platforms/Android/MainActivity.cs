@@ -34,6 +34,12 @@ public class MainActivity : MauiAppCompatActivity
         _ = HandleAsync(intent);
     }
 
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+        DownloadsPicker.OnResult(requestCode, resultCode, data);
+    }
+
     private static async Task HandleAsync(Intent? intent)
     {
         if (intent is null)
