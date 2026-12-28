@@ -2,13 +2,14 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using TravelVault.App.Resources.Strings;
 using TravelVault.App.Services;
+using TravelVault.App.Views;
 using TravelVault.Core.Families;
 using TravelVault.Core.Sync;
 
 namespace TravelVault.App.ViewModels;
 
 /// <summary>
-/// Joining a family (J2): scan the admin's QR code (in person, joins at once), or paste the invite message (remote:
+/// Joining a family (J2): point the camera at the QR code on a member's phone (in person, joins at once), or paste the invite message (remote:
 /// read the safety code to the admin on a call; joined after their approval).
 /// </summary>
 public sealed partial class JoinViewModel(VaultHost host, AppSettings settings, Dialogs dialogs) : ObservableObject
@@ -32,23 +33,10 @@ public sealed partial class JoinViewModel(VaultHost host, AppSettings settings, 
     {
         try
         {
-            if (await MediaPicker.Default.CapturePhotoAsync() is not { } photo)
+            if (await ScanPage.ScanAsync(text => text.StartsWith("tv1:", StringComparison.Ordinal)) is { } invite)
             {
-                return;
+                await UseAsync(invite);
             }
-
-            await using var stream = await photo.OpenReadAsync();
-            using var buffer = new MemoryStream();
-            await stream.CopyToAsync(buffer);
-            var codes = await host.Services.BarcodeScanner.ScanAsync(buffer.ToArray());
-            var text = codes.Select(c => c.Value).FirstOrDefault(v => v.StartsWith("tv1:", StringComparison.Ordinal));
-            if (text is null)
-            {
-                await dialogs.AlertAsync(AppResources.Join_Title, AppResources.Join_NoQr);
-                return;
-            }
-
-            await UseAsync(text);
         }
         catch (PermissionException)
         {

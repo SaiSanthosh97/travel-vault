@@ -84,8 +84,11 @@ public sealed record MemberCard(string MemberId, string DisplayName, string Sign
 /// <summary>In-person join: "I scanned invite X; here are my keys; proof = HMAC(invite secret, my keys)".</summary>
 public sealed record JoinBody(MemberCard Member, string InviteId, string Proof);
 
-/// <summary>New family key for each remaining member, sealed to that member's device key.</summary>
-public sealed record RekeyBody(int Epoch, string Topic, Dictionary<string, string> Keys, SignedChange Family);
+/// <summary>
+/// New family key for each remaining member, sealed to that member's device key. As a catch-up it answers a phone that
+/// was away (<paramref name="ForRequest"/>): the family as the sender knows it now, and the key for that phone alone.
+/// </summary>
+public sealed record RekeyBody(int Epoch, string Topic, Dictionary<string, string> Keys, SignedChange Family, bool CatchUp = false, string? ForRequest = null);
 
 /// <summary>
 /// Turns envelopes into relay text and back. Pipeline: JSON → gzip → pad to a size bucket → AES-256-GCM with the

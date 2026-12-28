@@ -4,11 +4,12 @@ using TravelVault.App.Resources.Strings;
 using TravelVault.App.Services;
 using TravelVault.App.Views;
 using TravelVault.Device.BackgroundWork;
+using TravelVault.Device.Files;
 using TravelVault.Device.Reminders;
 
 namespace TravelVault.App.ViewModels;
 
-/// <summary>Security, reminders, storage, updates, about, erase everything.</summary>
+/// <summary>Security, reminders, backup, storage, updates, about, erase everything.</summary>
 public sealed partial class SettingsViewModel(
     VaultHost host,
     AppSettings settings,
@@ -46,6 +47,9 @@ public sealed partial class SettingsViewModel(
 
     [ObservableProperty]
     public partial string StorageText { get; set; } = "";
+
+    [ObservableProperty]
+    public partial string BackupStatus { get; set; } = "";
 
     [ObservableProperty]
     public partial string KeyText { get; set; } = "";
@@ -91,6 +95,9 @@ public sealed partial class SettingsViewModel(
         }
 
         StorageText = string.Format(AppResources.Settings_Storage, Display.Size(size));
+        BackupStatus = await s.Backup.LastBackupAsync() is { } last
+            ? string.Format(AppResources.Backup_Last, Display.Ago(s.Session.Now - last))
+            : AppResources.Backup_Never;
         KeyText = host.HardwareBackedKey ? AppResources.Settings_KeyHardware : AppResources.Settings_KeySoftware;
         VersionText = string.Format(AppResources.Settings_Version, AppInfo.Current.VersionString);
     }
@@ -158,6 +165,58 @@ public sealed partial class SettingsViewModel(
             host.Services.Session.DisplayName = name.Trim();
             YourName = name.Trim();
         }
+    }
+
+    [RelayCommand]
+    private Task BackUpToDownloadsAsync() => BackUpAsync(share: false);
+
+    [RelayCommand]
+    private Task ShareBackupAsync() => BackUpAsync(share: true);
+
+    private async Task BackUpAsync(bool share)
+    {
+        if (!share && !OperatingSystem.IsAndroidVersionAtLeast(29) && await Permissions.RequestAsync<Permissions.StorageWrite>() != PermissionStatus.Granted)
+        {
+            return;
+        }
+
+        // The backup holds passports and this phone's identity: make sure it's really the owner.
+        if (!await lockService.ConfirmIdentityAsync() || await PasswordPage.AskAsync(choose: true) is not { } password)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        var name = $"travel-vault-{DateTime.Now:yyyy-MM-dd-HHmm}.tvbackup";
+        var path = FileActions.TemporaryPath(name);
+        try
+        {
+            await using (var output = new FileStream(path, FileMode.Create, FileAccess.ReadWrite))
+            {
+                await Task.Run(() => host.Services.Backup.ExportAsync(output, password));
+            }
+
+            if (share)
+            {
+                await Share.Default.RequestAsync(new ShareFileRequest(AppResources.Backup_Title, new ShareFile(path, "application/octet-stream")));
+            }
+            else
+            {
+                await using var input = File.OpenRead(path);
+                var where = await Downloads.SaveAsync(input, name, "application/octet-stream");
+                await dialogs.AlertAsync(AppResources.Backup_Title, string.Format(AppResources.Backup_Saved, where));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            await dialogs.AlertAsync(AppResources.Backup_Title, AppResources.Backup_Failed);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+
+        await LoadAsync();
     }
 
     [RelayCommand]

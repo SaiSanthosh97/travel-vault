@@ -7,6 +7,7 @@ using TravelVault.App.Views;
 using TravelVault.Core.Documents;
 using TravelVault.Core.Families;
 using TravelVault.Core.Trips;
+using TravelVault.Device.Reminders;
 
 namespace TravelVault.App.ViewModels;
 
@@ -70,6 +71,15 @@ public sealed partial class HomeViewModel(VaultHost host, AppSettings settings, 
         Cards.Clear();
         HasCards = false;
         IsEmpty = false;
+        if (family is not null && !settings.AskedForNotifications)
+        {
+            settings.AskedForNotifications = true;
+            if (!TravelReminders.NotificationsAllowed)
+            {
+                _ = Permissions.RequestAsync<Permissions.PostNotifications>();
+            }
+        }
+
         if (family is null)
         {
             return;

@@ -1,6 +1,8 @@
 # 9. Future Scope
 
 > **Changed by C-020 (2026-11-17):** backup, restore and the recovery code were removed at the user's request. A new phone gets its data back by rejoining the family. Anything below about backups or the recovery code no longer applies.
+>
+> **Update (C-036, 2026-12-28, v0.1.5):** backup and restore are back, unlocked by a password the user chooses. There is still no recovery code. See [CHANGES](CHANGES.md).
 
 All items keep the zero-cost and no-server rules (D32, D40) unless marked otherwise.
 

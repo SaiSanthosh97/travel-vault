@@ -1,6 +1,8 @@
 # 1. Product Requirements Document — Family Travel Vault
 
 > **Changed by C-020 (2026-11-17):** backup, restore and the recovery code were removed at the user's request. A new phone gets its data back by rejoining the family. Anything below about backups or the recovery code no longer applies.
+>
+> **Update (C-036, 2026-12-28, v0.1.5):** backup and restore are back, unlocked by a password the user chooses. There is still no recovery code. See [CHANGES](CHANGES.md).
 
 Status: **Draft for sign-off** · 2026-11-16 · Source of decisions: [Requirements.md](../Requirements.md) (D1–D52)
 
@@ -40,7 +42,7 @@ IDs are referenced by the MVP scope and by tests.
 ### Family workspace (FR-F)
 - **FR-F1** Create a family. A user can be in several families and switches between them (D8).
 - **FR-F2** Invite members by **QR code (in person)** or **invite text (remote)**. Every member can invite (C-035). Remote invites need the inviting member's approval + a safety code check (see [07-Security-Model](07-Security-Model.md)).
-- **FR-F3** Roles: **Admin** (remove, rename family) and **Member**. The creator is an admin; an admin can promote others.
+- **FR-F3** Roles: **Admin** (choose admins) and **Member**. Everything else, removing people included, every member can do (C-039). The creator is an admin; an admin can promote others.
 - **FR-F4** Remove a member → the family key and relay topic rotate, and the removed phone stops receiving data.
 - **FR-F5** Members list shows "last seen" (from sync check-ins), as in Use It Before.
 
@@ -87,7 +89,8 @@ IDs are referenced by the MVP scope and by tests.
 - **FR-B3** The barcode view sets screen brightness to max and keeps the screen on.
 
 ### Notifications (FR-N) — all local (D21, D38)
-- **FR-N1** 24 h and 3 h before each departure/check-in (opens the ticket).
+- **FR-N1** 24, 12, 6, 3 and 1 h before each departure, 24 and 3 h before a check-in or event (opens the ticket); "Happy Journey!" when the trip starts. (C-040)
+- **FR-N6** Someone else added a ticket, once it has fully synced to this phone. (C-041)
 - **FR-N2** Missing boarding pass: a flight segment within 24 h without a boarding pass for each passenger.
 - **FR-N3** Trip starts tomorrow, for family members' trips (per-user setting: my trips / all family trips).
 - **FR-N4** Visa/passport expiry: 90, 30 and 7 days before.

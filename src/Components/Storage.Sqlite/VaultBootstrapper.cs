@@ -1,3 +1,4 @@
+using TravelVault.Core.Backup;
 using TravelVault.Core.Common;
 using TravelVault.Core.Security;
 using TravelVault.Core.Vault;
@@ -26,9 +27,8 @@ public sealed class OpenedVault(VaultSession session, VaultDatabase database, st
 }
 
 /// <summary>
-/// First launch, every launch and "erase everything". The only thing on disk outside the encrypted database is the
+/// First launch, every launch, restoring a backup and "erase everything". The only thing on disk outside the encrypted database is the
 /// device master key wrapped by the platform key vault (Android Keystore) in <c>dmk.bin</c>.
-/// There is no backup/restore (C-020): a new phone gets its data back by rejoining the family.
 /// </summary>
 public sealed class VaultBootstrapper(string folder, IKeyVault keyVault, IClock clock)
 {
@@ -80,6 +80,52 @@ public sealed class VaultBootstrapper(string folder, IKeyVault keyVault, IClock 
         }
 
         return new OpenedVault(new VaultSession(identity.MemberId, identity.DisplayName, ring, identity.ToKeyPair(), clock), db, folder);
+    }
+
+    /// <summary>
+    /// Restores a backup onto this phone (replacing anything here). The phone continues as the same family member
+    /// (same member id and keys), so family phones keep trusting it; then a sync fills in anything newer.
+    /// Nothing on the phone is touched until the password has opened the file.
+    /// </summary>
+    /// <exception cref="WrongBackupPasswordException">Wrong password.</exception>
+    /// <exception cref="InvalidDataException">Not a backup, or damaged.</exception>
+    public async Task<OpenedVault> RestoreAsync(Stream backupFile, string password, CancellationToken cancellationToken = default)
+    {
+        using var backup = await BackupFormat.OpenAsync(backupFile, password, cancellationToken);
+        if (File.Exists(DmkPath))
+        {
+            EraseEverything();
+        }
+
+        var m = backup.Manifest;
+        var vault = await CreateVaultAsync(new DeviceIdentity(m.MemberId, m.DisplayName, m.SigningPrivateKey, m.AgreementPrivateKey), cancellationToken);
+        try
+        {
+            var db = vault.Database;
+            var settings = new SqliteSettings(db);
+            var documents = new SqliteDocumentRepository(db);
+            var travelers = new SqliteTravelerRepository(db);
+            var documentService = new DocumentService(
+                vault.Session, documents, new FileVault(vault.FilesFolder), new SqliteFileKeyStore(db), NoRequests.Instance, new VaultEvents([]));
+            var service = new BackupService(
+                vault.Session, new SqliteFamilyRepository(db), travelers, documents, new SqliteTripRepository(db), new SqliteSyncStore(db), settings,
+                documentService, new DeviceIdentityStore(settings, vault.Session.KeyRing));
+            await service.ImportAsync(backup, new SearchService(new SqliteSearchIndex(db), documents, travelers), cancellationToken);
+            return vault;
+        }
+        catch
+        {
+            vault.Dispose();
+            EraseEverything(); // never leave a half-restored vault behind
+            throw;
+        }
+    }
+
+    private sealed class NoRequests : IFileRequester
+    {
+        public static readonly NoRequests Instance = new();
+
+        public Task RequestAsync(string familyId, string fileVersionId, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     /// <summary>"Erase everything": destroys the Keystore key (all data becomes unreadable at once), then deletes the files.</summary>

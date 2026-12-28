@@ -1,6 +1,8 @@
 # 7. Security Model
 
 > **Changed by C-020 (2026-11-17):** backup, restore and the recovery code were removed at the user's request. A new phone gets its data back by rejoining the family. Anything below about backups or the recovery code no longer applies.
+>
+> **Update (C-036, 2026-12-28, v0.1.5):** backup and restore are back, unlocked by a password the user chooses. There is still no recovery code. See [CHANGES](CHANGES.md).
 
 > **Implemented (2026-11-17).** Refinements: C-009 (rotation after removal and after a self-leave), C-010 (one-time proof in QR invites), C-012 (restore keeps the member identity, sequence numbers jump ahead). Details: [technical/TD-02](technical/TD-02-Security-and-Keys.md), [TD-10](technical/TD-10-Serverless-Sync.md), [TD-11](technical/TD-11-Backup-and-First-Launch.md).
 
@@ -15,6 +17,7 @@ Goal: **more secure than Use It Before** (D52). Use It Before already has end-to
 | T4 | Someone guesses or learns the topic and posts junk or replays | Signatures from known member keys; replay check by sequence number; invalid messages are dropped silently |
 | T5 | Invite text intercepted (e.g. leaked from a WhatsApp chat) | Remote invites contain **no family key**, only a one-time join secret. The inviting member's approval with a **safety code** comparison is required, and invites are single-use with a 24 h expiry. |
 | T6 | Removed member keeps reading | Key + topic rotation on removal; new keys are sealed only to the remaining members. Already-synced data can't be taken back (the UI says so). |
+| T6a | A member misuses "remove" (C-039) | Accepted: the family trusts its members, and the others keep all data and see who removed whom. Keys stay pinned and nobody removed can come back under the old identity. A phone that was off takes the current key on one member's word; someone removed meanwhile who uses a modified app could mislead that phone until it is invited again. |
 | T7 | A member forges records as someone else | Every change is signed by its author's device key; republishers forward the original signature |
 | T8 | Malicious file shared into the app | File type detected by magic bytes (not file name); size limits; PDFs rendered with Android's sandboxed `PdfRenderer`; no scripts executed; PdfPig only extracts text |
 | T9 | Other apps on the phone read files | All files in app-private storage, encrypted. Decrypted temporary files only in app cache, deleted after use. FileProvider grants are one-off, read-only. |

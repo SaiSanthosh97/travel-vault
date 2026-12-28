@@ -8,7 +8,7 @@ namespace TravelVault.App.Services;
 
 /// <summary>
 /// Owns the vault for the whole app process: create (first launch), unlock (every start — also in the background
-/// for sync and reminders, which needs no user action because the Keystore key isn't auth-bound), erase.
+/// for sync and reminders, which needs no user action because the Keystore key isn't auth-bound), restore, erase.
 /// Screens get the services through <see cref="Services"/> once open.
 /// </summary>
 public sealed class VaultHost(AppSettings settings, HttpClient http) : IVaultChangeHandler
@@ -76,6 +76,21 @@ public sealed class VaultHost(AppSettings settings, HttpClient http) : IVaultCha
         }
     }
 
+    /// <summary>Restores a backup on a phone that isn't set up (or whose old data can't be opened).</summary>
+    public async Task RestoreAsync(Stream backup, string password)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            CloseCore();
+            Attach(await Task.Run(() => Boot.RestoreAsync(backup, password)));
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>Destroys the Keystore key (everything becomes unreadable), deletes all files and settings.</summary>
     public void EraseEverything()
     {
@@ -106,6 +121,7 @@ public sealed class VaultHost(AppSettings settings, HttpClient http) : IVaultCha
     {
         _services = new AppServices(vault, http, this);
         _services.Sync.Notice += (_, message) => MainThread.BeginInvokeOnMainThread(() => Notice?.Invoke(message));
+        _services.Sync.Added += FamilyNews.Show;
         BackgroundWork.SetEnabled(!settings.StrictMode);
     }
 

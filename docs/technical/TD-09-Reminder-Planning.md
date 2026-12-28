@@ -7,14 +7,15 @@
 | File | Purpose |
 |---|---|
 | `Core.Reminders/ReminderPlanner.cs` | `PlannedReminder`, `ReminderKind`, `ReminderSettings`, `ReminderPlanner.Plan` |
-| `tests/Core.Reminders.Tests/ReminderPlannerTests.cs` | 7 tests |
+| `tests/Core.Reminders.Tests/ReminderPlannerTests.cs` | 11 tests |
 
 ## How it works
 `Plan(documents, travelers, myMemberId, settings, now, phoneZone, lastBackup)` returns reminders sorted by time:
 
 | Kind | When | Text example |
 |---|---|---|
-| Departure | **24 h** and **3 h** before each segment's departure (flight/train/bus), check-in or event start | "Flight to New Delhi in 3 hours" / "6E 2345 · BLR → DEL · 12 Dec 2026, 06:10 · PNR X7KQ2P · Seat 14C" |
+| Departure | **24, 12, 6, 3 and 1 h** before each flight, train or bus; 24 h and 3 h before a check-in or event. A connection only gets those that fall after the leg before has left. (C-040) | "Flight to New Delhi in 3 hours" / "6E 2345 · BLR → DEL · 12 Dec 2026, 06:10 · PNR X7KQ2P · Seat 14C" |
+| Trip started | When the trip's first flight, train or bus leaves, **once per trip** (a ticket outside a trip counts as its own) | "Happy Journey! Trip to Delhi has started" |
 | Missing boarding pass | 24 h and 6 h before each **flight** segment that still has travelers without a linked pass | "Boarding pass missing for Rahul, Priya" |
 | Trip tomorrow | **6 pm phone time** the evening before a document's first segment (skipped if that's less than 6 h before departure) | "Tomorrow: Flight · Bangalore → New Delhi" with travelers' names |
 | Identity expiry | 90, 30 and 7 days before a visa/passport expires, at 10:00 | "Passport of Rahul expires in 90 days" |
@@ -22,6 +23,7 @@
 
 Details:
 - **Real time across zones:** departure instants come from `LocalDateTimeZ.ToUtc()` with the *place's* time zone, so a 06:10 Bengaluru flight reminds at 03:10 Bengaluru time even if the phone is in London.
+- **No printed time:** only the evening-before reminder, and "Happy Journey!" at 8 in the morning.
 - **Past times are dropped:** a reminder whose time has passed is never scheduled.
 - **"My travel only" setting:** keep documents the user added, or where one of the travelers is linked to their member; otherwise all family travel (default, persona "Organizer").
 - Deleted documents produce nothing. Linked boarding passes produce nothing (the ticket's reminders cover them).
@@ -34,7 +36,7 @@ Details:
 | Recompute the whole plan on any change | Simple and always correct; a family vault has at most hundreds of documents, so it takes milliseconds | Incremental alarm updates (complex, easy to leave stale alarms) |
 | Stable keys | Idempotent scheduling: re-planning is safe to run any number of times | Random ids per run |
 | Planner in Core, scheduler in Device | The rules are unit-testable on a PC; Android specifics (exact alarms, reboot restore) are isolated | Rules in Android code |
-| Lead times 24 h / 3 h, boarding pass 24 h / 6 h | 24 h is when most web check-in opens; 3 h is "leave for the airport" time | User-configurable lead times (future option) |
+| Lead times 24 / 12 / 6 / 3 / 1 h, boarding pass 24 h / 6 h | The user's choice (C-040); 24 h is when most web check-in opens, 3 h is "leave for the airport" time | User-configurable lead times (future option) |
 
 ## Interview Q&A
 **Q: How do family-wide notifications work without a server?**

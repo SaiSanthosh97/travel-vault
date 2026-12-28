@@ -2,6 +2,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using TravelVault.App.Resources.Strings;
 using TravelVault.App.Services;
+using TravelVault.App.Views;
+using TravelVault.Core.Backup;
 
 namespace TravelVault.App.ViewModels;
 
@@ -18,7 +20,7 @@ public sealed class StartViewModel(VaultHost host, LockService lockService, Upda
 
         if (!await host.EnsureOpenAsync())
         {
-            // The Keystore key is gone (factory reset, app data copied): start over and rejoin the family.
+            // The Keystore key is gone (factory reset, app data copied): restore a backup, or start over and rejoin the family.
             await Nav.GoAsync("//welcome?lost=1");
             return;
         }
@@ -34,8 +36,8 @@ public sealed class StartViewModel(VaultHost host, LockService lockService, Upda
     }
 }
 
-/// <summary>J1: first launch, "your name". A new phone joins the family again to get its data back (C-020).</summary>
-public sealed partial class WelcomeViewModel(VaultHost host, Dialogs dialogs) : ObservableObject, IQueryAttributable
+/// <summary>J1: first launch, "your name". A new or reset phone restores a backup, or joins the family again.</summary>
+public sealed partial class WelcomeViewModel(VaultHost host, AppSettings settings, ReminderService reminders, Dialogs dialogs) : ObservableObject, IQueryAttributable
 {
     [ObservableProperty]
     public partial string Name { get; set; } = "";
@@ -47,6 +49,52 @@ public sealed partial class WelcomeViewModel(VaultHost host, Dialogs dialogs) : 
     public partial bool KeyLost { get; set; }
 
     public void ApplyQueryAttributes(IDictionary<string, object> query) => KeyLost = query.ContainsKey("lost");
+
+    [RelayCommand]
+    private async Task RestoreAsync()
+    {
+        if (await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = AppResources.Restore_Title }) is not { } file
+            || await PasswordPage.AskAsync(choose: false) is not { } password)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        var path = FileActions.TemporaryPath("restore.tvbackup");
+        try
+        {
+            // Copied first: a file from Google Drive can't be read back and forth.
+            await using (var picked = await file.OpenReadAsync())
+            await using (var copy = File.Create(path))
+            {
+                await picked.CopyToAsync(copy);
+            }
+
+            await using (var backup = File.OpenRead(path))
+            {
+                await host.RestoreAsync(backup, password);
+            }
+
+            settings.CurrentFamilyId = null;
+            await Nav.HomeAsync();
+            Dialogs.Toast(AppResources.Restore_Done);
+            await reminders.ReplanAsync();
+            _ = host.Services.Sync.SyncAllAsync();
+        }
+        catch (WrongBackupPasswordException)
+        {
+            await dialogs.AlertAsync(AppResources.Restore_Title, AppResources.Restore_WrongPassword);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or FormatException or System.Text.Json.JsonException)
+        {
+            await dialogs.AlertAsync(AppResources.Restore_Title, AppResources.Restore_NotBackup);
+        }
+        finally
+        {
+            File.Delete(path);
+            IsBusy = false;
+        }
+    }
 
     [RelayCommand]
     private async Task CreateAsync()

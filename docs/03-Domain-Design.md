@@ -29,7 +29,7 @@ Family
  │               AgreementPublicKey, JoinedAt, RemovedAt?, LastSeenAt
  └─ Invites[]  : InviteId, Kind(InPerson|Remote), ExpiresAt, UsedBy?, Status
 ```
-Invariants: at least one admin; every member can invite, only admins remove (C-035); a removed member can't be re-added with the same device keys; removal ⇒ new KeyEpoch.
+Invariants: at least one admin; every member can invite and remove, and whoever removes the last admin becomes admin (C-035, C-039); a removed member can't be re-added with the same device keys; removal ⇒ new KeyEpoch.
 
 ### Traveler (Core.Travelers)
 `TravelerId, FamilyId, DisplayName, Aliases[] (PersonName), LinkedMemberId?, DateOfBirth? (optional)`
@@ -112,7 +112,8 @@ Events are in-process (simple dispatcher). Handlers: **Search** re-indexes, **Re
 **Reminder plan** (local, recomputed on every change)
 | Kind | When |
 |---|---|
-| Departure | 24 h and 3 h before each segment departure / stay check-in / event start |
+| Departure | 24, 12, 6, 3 and 1 h before each flight/train/bus; 24 h and 3 h before a stay check-in / event start |
+| TripStarted | When the trip's first flight/train/bus leaves, once per trip |
 | MissingBoardingPass | 24 h before a flight segment, per traveler without a linked boarding pass; repeats at 6 h |
 | TripTomorrow | 18:00 local time on the day before a trip/segment starts. Shown for my travels, or all family travels (setting). |
 | IdentityExpiry | 90 / 30 / 7 days before `ExpiresOn` |

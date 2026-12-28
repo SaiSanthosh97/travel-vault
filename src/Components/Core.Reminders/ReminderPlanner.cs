@@ -10,6 +10,7 @@ public enum ReminderKind
     Departure,
     MissingBoardingPass,
     TripTomorrow,
+    TripStarted,
     IdentityExpiry,
 }
 
@@ -31,7 +32,8 @@ public sealed record ReminderSettings(bool AllFamilyTravel = true, bool Departur
 /// </summary>
 public static class ReminderPlanner
 {
-    private static readonly TimeSpan[] DepartureLeads = [TimeSpan.FromHours(24), TimeSpan.FromHours(3)];
+    private static readonly TimeSpan[] DepartureLeads = [.. new[] { 24, 12, 6, 3, 1 }.Select(h => TimeSpan.FromHours(h))];
+    private static readonly TimeSpan[] ArrivalLeads = [TimeSpan.FromHours(24), TimeSpan.FromHours(3)]; // hotel check-in, event start
     private static readonly TimeSpan[] BoardingPassLeads = [TimeSpan.FromHours(24), TimeSpan.FromHours(6)];
     private static readonly int[] ExpiryLeadDays = [90, 30, 7];
 
@@ -41,10 +43,15 @@ public static class ReminderPlanner
         string myMemberId,
         ReminderSettings settings,
         DateTimeOffset now,
-        TimeZoneInfo phoneZone)
+        TimeZoneInfo phoneZone,
+        IReadOnlyList<Trip>? trips = null)
     {
         var list = new List<PlannedReminder>();
         var live = documents.Where(d => !d.IsDeleted).ToList();
+        if (settings.Departure)
+        {
+            PlanTripStarts(live.Where(d => d.BoardingPass is null && Relevant(d, travelers, myMemberId, settings)), trips ?? [], travelers, now, list);
+        }
 
         foreach (var doc in live.Where(d => Relevant(d, travelers, myMemberId, settings)))
         {
@@ -67,9 +74,13 @@ public static class ReminderPlanner
                     continue;
                 }
 
-                if (settings.Departure)
+                // Without a printed time (midnight) "in 1 hour" would be wrong: the evening before is reminded instead.
+                var hasTime = segment.Departs!.Value.HasTime;
+                if (settings.Departure && hasTime)
                 {
-                    foreach (var lead in DepartureLeads)
+                    // On a connection only what still helps after the leg before it has left ("in 3 hours", "in 1 hour").
+                    var legBefore = i > 0 && departs - doc.Segments[i - 1].DepartsUtc < TimeSpan.FromHours(24) ? doc.Segments[i - 1].DepartsUtc : null;
+                    foreach (var lead in (Travels(segment) ? DepartureLeads : ArrivalLeads).Where(l => legBefore is null || departs - l > legBefore))
                     {
                         Add(list, $"dep:{doc.Id}:{segment.Id}:{lead.TotalHours}", ReminderKind.Departure, departs - lead, now,
                             DepartureTitle(segment, lead), Details(doc, segment), doc);
@@ -90,15 +101,15 @@ public static class ReminderPlanner
                     }
                 }
 
-                if (settings.TripTomorrow && i == 0)
+                if (settings.TripTomorrow && (i == 0 || !hasTime))
                 {
                     // 6 pm (phone time) on the day before.
                     var localDeparture = TimeZoneInfo.ConvertTime(departs, phoneZone);
                     var eveningBefore = new DateTimeOffset(localDeparture.Date.AddDays(-1).AddHours(18), phoneZone.GetUtcOffset(localDeparture.Date.AddDays(-1).AddHours(18)));
                     if (departs - eveningBefore >= TimeSpan.FromHours(6))
                     {
-                        var who = string.Join(", ", doc.AllTravelerIds().Select(t => travelers.TryGetValue(t, out var tr) ? tr.DisplayName : null).Where(n => n is not null));
-                        Add(list, $"tomorrow:{doc.Id}", ReminderKind.TripTomorrow, eveningBefore, now,
+                        var who = Names(doc, travelers);
+                        Add(list, i == 0 ? $"tomorrow:{doc.Id}" : $"tomorrow:{doc.Id}:{segment.Id}", ReminderKind.TripTomorrow, eveningBefore, now,
                             $"Tomorrow: {doc.Title}", (who.Length > 0 ? who + " · " : "") + Local(segment), doc);
                     }
                 }
@@ -107,6 +118,34 @@ public static class ReminderPlanner
 
         return list.OrderBy(r => r.FireAtUtc).ToList();
     }
+
+    /// <summary>
+    /// "Happy Journey!" once per trip, when its first flight, train or bus leaves. A ticket that isn't in a trip is
+    /// its own trip (8 in the morning if the ticket has no time); connections and the way back don't repeat it.
+    /// </summary>
+    private static void PlanTripStarts(
+        IEnumerable<TravelDocument> documents, IReadOnlyList<Trip> trips, IReadOnlyDictionary<string, Traveler> travelers, DateTimeOffset now, List<PlannedReminder> list)
+    {
+        var names = trips.Where(t => !t.IsDeleted).ToDictionary(t => t.Id, t => t.Name);
+        foreach (var journey in documents.GroupBy(d => d.TripId is { } id && names.ContainsKey(id) ? id : d.Id))
+        {
+            var first = journey.SelectMany(d => d.Segments.Where(s => Travels(s) && s.Departs is not null).Select(s => (Doc: d, Leg: s, At: s.DepartsUtc + (s.Departs!.Value.HasTime ? TimeSpan.Zero : TimeSpan.FromHours(8)))))
+                .Where(x => x.At is not null).OrderBy(x => x.At).FirstOrDefault();
+            if (first.At is not { } starts)
+            {
+                continue;
+            }
+
+            var who = Names(first.Doc, travelers);
+            var title = names.TryGetValue(journey.Key, out var name) ? $"Happy Journey! {name} has started" : "Happy Journey!";
+            Add(list, $"start:{journey.Key}", ReminderKind.TripStarted, starts, now, title, (who.Length > 0 ? who + " · " : "") + Details(first.Doc, first.Leg), first.Doc);
+        }
+    }
+
+    private static bool Travels(Segment s) => s.Mode is not (TravelMode.Stay or TravelMode.Event);
+
+    private static string Names(TravelDocument doc, IReadOnlyDictionary<string, Traveler> travelers) =>
+        string.Join(", ", doc.AllTravelerIds().Select(t => travelers.TryGetValue(t, out var tr) ? tr.DisplayName : null).Where(n => n is not null));
 
     private static void PlanExpiry(TravelDocument doc, IReadOnlyDictionary<string, Traveler> travelers, ReminderSettings settings, DateTimeOffset now, TimeZoneInfo zone, List<PlannedReminder> list)
     {
@@ -143,7 +182,7 @@ public static class ReminderPlanner
 
     private static string DepartureTitle(Segment s, TimeSpan lead)
     {
-        var when = lead.TotalHours >= 24 ? "tomorrow" : $"in {lead.TotalHours:0} hours";
+        var when = lead.TotalHours >= 24 ? "tomorrow" : lead.TotalHours == 1 ? "in 1 hour" : $"in {lead.TotalHours:0} hours";
         return s.Mode switch
         {
             TravelMode.Flight => $"Flight to {Name(s.To)} {when}",

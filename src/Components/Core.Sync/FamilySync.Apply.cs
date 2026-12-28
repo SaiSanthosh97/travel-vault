@@ -86,6 +86,11 @@ public sealed partial class FamilySync
         }
 
         await _documents.SaveAsync(local is null ? incoming : DocumentConflicts.Resolve(local, incoming), ct);
+        if (local is null)
+        {
+            await NoteAddedAsync(ctx, incoming, ct);
+        }
+
         return true;
     }
 
@@ -126,22 +131,28 @@ public sealed partial class FamilySync
     }
 
     /// <summary>
-    /// Membership changes have the strictest rules: written by an active admin (or a member the others voted in, see FamilySync.Recovery) — or a member leaving (only their own
-    /// "removed" mark changes) or inviting (only adds ordinary members, see FamilySync.Invites); existing members' keys can never change (key pinning: a forged "same member, new key"
-    /// is refused); a new key epoch is only accepted once this phone holds that epoch's key (delivered by rekey).
+    /// Membership changes have the strictest rules: written by an active admin (or a member the others voted in, see FamilySync.Recovery,
+    /// or who removed the last admin) — or a member leaving (only their own "removed" mark changes) or inviting, renaming or removing
+    /// (no other role changes, see FamilySync.Invites); existing members' keys can never change (key pinning: a forged "same member, new key"
+    /// is refused); nobody removed ever comes back; a new key epoch is only accepted once this phone holds that epoch's key.
+    /// With a new key (<paramref name="rekeyed"/>) the record counts even if this phone wrote a later one under the old key;
+    /// a catch-up is one member's word for everything this phone missed (see FamilySync.Membership).
     /// </summary>
-    private async Task<bool> ApplyFamilyAsync(Cycle ctx, SignedChange change, CancellationToken ct)
+    private async Task<bool> ApplyFamilyAsync(Cycle ctx, SignedChange change, CancellationToken ct, bool rekeyed = false, bool catchUp = false)
     {
         var incoming = FromJson<Family>(change.Payload);
         var local = ctx.Family;
-        if (incoming is null || incoming.Id != local.Id || incoming.Version <= local.Version)
+        if (incoming is null || incoming.Id != local.Id || (incoming.Version <= local.Version && !rekeyed)
+            || (incoming.KeyEpoch == local.KeyEpoch && incoming.RelayTopic != local.RelayTopic && !rekeyed))
         {
             return false;
         }
 
-        var byAdmin = local.IsAdmin(change.Author) || await IsVotedAdminAsync(local, change.Author, ct);
-        var merged = Admitted(local) && MergeMissingMembers(local, incoming);
-        if (!byAdmin && !IsSelfLeave(local, incoming, change.Author) && !IsMemberInvite(local, incoming, change.Author))
+        var older = incoming.Version <= local.Version;
+        var byAdmin = local.IsAdmin(change.Author) || TookOver(local, incoming, change.Author) || await IsVotedAdminAsync(local, change.Author, ct);
+        var restored = Admitted(local) && KeepRemovals(local, incoming);
+        var merged = (Admitted(local) && MergeMissingMembers(local, incoming)) | restored | older;
+        if (!byAdmin && !catchUp && !IsSelfLeave(local, incoming, change.Author) && !IsMemberChange(local, incoming, change.Author))
         {
             return false;
         }
@@ -188,9 +199,17 @@ public sealed partial class FamilySync
             Tell(local.Id, $"You joined {incoming.Name}");
         }
 
-        // Someone left on their own: they still hold the key, so the lead admin rotates it.
-        var leavers = incoming.Members.Where(m => !m.IsActive && local.Find(m.MemberId) is { IsActive: true }).ToList();
-        if (leavers.Count > 0 && LeadAdmin(incoming) == Me)
+        var gone = incoming.Members.Where(m => !m.IsActive && local.Find(m.MemberId) is { IsActive: true }).ToList();
+        foreach (var member in gone)
+        {
+            Tell(local.Id, catchUp ? $"{member.DisplayName} is no longer in {incoming.Name}"
+                : member.MemberId == change.Author ? $"{member.DisplayName} left {incoming.Name}"
+                : $"{local.Find(change.Author)!.DisplayName} removed {member.DisplayName} from {incoming.Name}");
+        }
+
+        // Someone left on their own: they still hold the key, so the lead admin rotates it. The same if the new key
+        // was also given to someone this phone knows is removed (two people removed others at the same moment).
+        if ((gone.Count > 0 && incoming.KeyEpoch == local.KeyEpoch && !rekeyed && LeadAdmin(incoming) == Me) || (restored && rekeyed))
         {
             ctx.NeedsRotation = true;
         }

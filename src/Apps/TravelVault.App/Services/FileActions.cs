@@ -49,9 +49,9 @@ public sealed class FileActions(VaultHost host, Dialogs dialogs)
         Dialogs.Toast(string.Format(AppResources.File_Saved, where));
     }
 
-    public async Task ShareAsync(TravelDocument document)
+    public async Task ShareAsync(TravelDocument document, string? fileVersionId = null)
     {
-        if (await OpenAsync(document) is not { } file)
+        if (await OpenAsync(document, fileVersionId) is not { } file)
         {
             return;
         }
@@ -65,6 +65,13 @@ public sealed class FileActions(VaultHost host, Dialogs dialogs)
         var path = Path.Combine(ShareFolder, fileName);
         await File.WriteAllBytesAsync(path, content);
         await Share.Default.RequestAsync(new ShareFileRequest(title, new ShareFile(path)));
+    }
+
+    /// <summary>A file name in the share folder (cleaned up at the next start).</summary>
+    public static string TemporaryPath(string fileName)
+    {
+        Directory.CreateDirectory(ShareFolder);
+        return Path.Combine(ShareFolder, fileName);
     }
 
     /// <summary>Deletes readable copies left from earlier shares (called at start-up).</summary>

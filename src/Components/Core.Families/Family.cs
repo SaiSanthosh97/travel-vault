@@ -36,7 +36,7 @@ public sealed class Member
 }
 
 /// <summary>
-/// A shared vault. Invariants: at least one active admin; every member can invite, only admins remove people or change roles; a removed member stays
+/// A shared vault. Invariants: at least one active admin; every member can invite, rename and remove people, only admins change roles; a removed member stays
 /// removed (its keys are never accepted again); removing a member moves the family to a new key epoch and topic.
 /// The family key itself is not part of the aggregate — it lives encrypted in the key store.
 /// </summary>
@@ -98,16 +98,14 @@ public sealed class Family : IVersioned
 
     public bool IsAdmin(string memberId) => Find(memberId) is { IsActive: true, Role: MemberRole.Admin };
 
+    public bool IsOnlyAdmin(string memberId) => IsAdmin(memberId) && ActiveMembers.Count(m => m.Role == MemberRole.Admin) == 1;
+
     public bool IsActiveMember(string memberId) => Find(memberId) is { IsActive: true };
 
     /// <summary>Adds a joining device; any active member may (C-035). Returns false if it is already a member.</summary>
     public bool AddMember(Member member, string approvedBy)
     {
-        if (!IsActiveMember(approvedBy))
-        {
-            throw new FamilyRuleException("Only a family member can do this.");
-        }
-
+        RequireMember(approvedBy);
         var existing = Find(member.MemberId);
         if (existing is { IsActive: false })
         {
@@ -130,16 +128,17 @@ public sealed class Family : IVersioned
     }
 
     /// <summary>
-    /// Marks a member as removed (by an admin) or as having left (by themselves). The removed device keeps the key
-    /// it had, so the application layer must follow every removal with <see cref="RotateKeys"/> (done by an admin's
-    /// phone: on removal directly, and automatically when it sees someone leave).
+    /// Marks a member as removed (by any other member, C-039) or as having left (by themselves). Whoever removes the
+    /// last admin becomes admin, so the family always has one. The removed device keeps the key it had, so the
+    /// application layer must follow every removal with <see cref="RotateKeys"/> (on removal directly, and
+    /// automatically on the lead admin's phone when it sees someone leave).
     /// </summary>
     public void RemoveMember(string memberId, string removedBy, DateTimeOffset now)
     {
         var target = Find(memberId) ?? throw new FamilyRuleException("Not a member of this family.");
         if (memberId != removedBy)
         {
-            RequireAdmin(removedBy);
+            RequireMember(removedBy);
         }
 
         if (!target.IsActive)
@@ -147,20 +146,25 @@ public sealed class Family : IVersioned
             return;
         }
 
-        if (target.Role == MemberRole.Admin && ActiveMembers.Count(m => m.Role == MemberRole.Admin) == 1 && ActiveMembers.Count() > 1)
+        if (IsOnlyAdmin(memberId) && ActiveMembers.Count() > 1)
         {
-            throw new FamilyRuleException("Make someone else an admin first: a family needs at least one admin.");
+            if (memberId == removedBy)
+            {
+                throw new FamilyRuleException("Make someone else an admin first: a family needs at least one admin.");
+            }
+
+            Find(removedBy)!.Role = MemberRole.Admin;
         }
 
         target.RemovedAt = now;
     }
 
-    /// <summary>Moves the family to a new key epoch and a new relay topic (after a removal). Admin only.</summary>
-    public void RotateKeys(string rotatedBy)
+    /// <summary>Moves the family to a new key epoch and a new relay topic (after a removal). Any active member.</summary>
+    public void RotateKeys(string rotatedBy, string? topic = null)
     {
-        RequireAdmin(rotatedBy);
+        RequireMember(rotatedBy);
         KeyEpoch++;
-        RelayTopic = NewTopic();
+        RelayTopic = topic ?? NewTopic();
     }
 
     public void SetRole(string memberId, MemberRole role, string changedBy)
@@ -175,11 +179,20 @@ public sealed class Family : IVersioned
         target.Role = role;
     }
 
+    /// <summary>Any active member may rename the family (C-037).</summary>
     public void Rename(string name, string changedBy)
     {
-        RequireAdmin(changedBy);
+        RequireMember(changedBy);
         var trimmed = name.Trim();
         Name = trimmed.Length is > 0 and <= 60 ? trimmed : throw new FamilyRuleException("A family name must be 1–60 characters.");
+    }
+
+    private void RequireMember(string memberId)
+    {
+        if (!IsActiveMember(memberId))
+        {
+            throw new FamilyRuleException("Only a family member can do this.");
+        }
     }
 
     private void RequireAdmin(string memberId)

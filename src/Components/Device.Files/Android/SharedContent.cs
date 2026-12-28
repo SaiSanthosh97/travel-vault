@@ -128,6 +128,12 @@ public static class Downloads
     /// <returns>A user-visible location description, e.g. "Downloads/Flight BLR-DEL.pdf".</returns>
     public static async Task<string> SaveAsync(byte[] content, string fileName, string mimeType, CancellationToken cancellationToken = default)
     {
+        using var stream = new MemoryStream(content);
+        return await SaveAsync(stream, fileName, mimeType, cancellationToken);
+    }
+
+    public static async Task<string> SaveAsync(Stream content, string fileName, string mimeType, CancellationToken cancellationToken = default)
+    {
         var safeName = string.Concat(fileName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
         if (OperatingSystem.IsAndroidVersionAtLeast(29))
         {
@@ -138,7 +144,7 @@ public static class Downloads
             values.Put(MediaStore.IMediaColumns.RelativePath, Android.OS.Environment.DirectoryDownloads);
             var uri = resolver.Insert(MediaStore.Downloads.ExternalContentUri, values) ?? throw new IOException("Could not create the file in Downloads.");
             await using var output = resolver.OpenOutputStream(uri) ?? throw new IOException("Could not write to Downloads.");
-            await output.WriteAsync(content, cancellationToken);
+            await content.CopyToAsync(output, cancellationToken);
             return $"Downloads/{safeName}";
         }
 
@@ -148,7 +154,8 @@ public static class Downloads
 #pragma warning restore CA1422
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, safeName);
-        await File.WriteAllBytesAsync(path, content, cancellationToken);
+        await using var file = File.Create(path);
+        await content.CopyToAsync(file, cancellationToken);
         return $"Downloads/{safeName}";
     }
 }

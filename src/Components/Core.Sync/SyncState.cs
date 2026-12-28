@@ -43,8 +43,11 @@ public sealed record SyncOptions
     /// <summary>Send the same file again at most this often, however many phones ask.</summary>
     public TimeSpan FileResendEvery { get; init; } = TimeSpan.FromMinutes(10);
 
-    /// <summary>After a key rotation, keep reading the old topic this long for stragglers.</summary>
-    public TimeSpan OldTopicKeptFor { get; init; } = TimeSpan.FromDays(3);
+    /// <summary>After a key rotation, keep reading the old topic this long: phones that were off ask there for the new key.</summary>
+    public TimeSpan OldTopicKeptFor { get; init; } = TimeSpan.FromDays(60);
+
+    /// <summary>"Someone added a ticket" waits this long for the original file before it is shown without.</summary>
+    public TimeSpan WaitForFile { get; init; } = TimeSpan.FromHours(1);
 
     /// <summary>Plaintext bytes per file chunk; each encrypted chunk must stay under ntfy.sh's 2 MB attachment limit.</summary>
     public int ChunkSize { get; init; } = 1_900_000;
@@ -93,13 +96,28 @@ internal static class Keys
 
     public static string MySeq(string familyId) => $"family.{familyId}.seq";
 
-    public static string TheirSeq(string familyId, string memberId) => $"family.{familyId}.seq.{memberId}";
+    /// <summary>Before 0.1.5 there was one bookmark for all keys; it is the starting point for the per-key ones.</summary>
+    public static string TheirSeqBefore(string familyId, string memberId) => $"family.{familyId}.seq.{memberId}";
+
+    /// <summary>
+    /// Per key epoch, because each epoch has its own topic: a message still waiting on the old topic must not look
+    /// like a replay just because a newer one was already read on the new topic.
+    /// </summary>
+    public static string TheirSeq(string familyId, string memberId, int epoch) => $"family.{familyId}.seq.{memberId}.{epoch}";
 
     public static string Seen(string familyId, string memberId) => $"family.{familyId}.seen.{memberId}";
 
     public static string Removed(string familyId) => $"family.{familyId}.removed";
 
     public static string OldTopics(string familyId) => $"family.{familyId}.oldTopics";
+
+    /// <summary>A key change that may or may not have reached the relay; tried again with the same key and topic.</summary>
+    public static string PendingRotation(string familyId) => $"family.{familyId}.pendingRotation";
+
+    /// <summary>When this phone last asked the family to send everything again.</summary>
+    public static string LastAsked(string familyId) => $"family.{familyId}.lastAsked";
+
+    public static string AddedTickets(string familyId) => $"family.{familyId}.addedTickets";
 
     public static string Invites(string familyId) => $"family.{familyId}.invites";
 
@@ -114,6 +132,9 @@ internal static class Keys
 
     public static string FileSent(string fileId) => $"file.sent.{fileId}";
 }
+
+/// <summary>The key itself is in the key store under this epoch; it was sealed for exactly these members.</summary>
+internal sealed record PendingRotation(int Epoch, string Topic, List<string> Members);
 
 public sealed record OldTopic(string Topic, DateTimeOffset Until);
 

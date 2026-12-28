@@ -1,4 +1,5 @@
 using System.Text;
+using TravelVault.Core.Backup;
 using TravelVault.Core.Common;
 using TravelVault.Core.Documents;
 using TravelVault.Core.Families;
@@ -313,6 +314,349 @@ public sealed class FamilySyncTests : IDisposable
         Assert.Null(await dad.Sync.VotesNeededAsync(family.Id));
         await Assert.ThrowsAsync<FamilyRuleException>(() => dad.Sync.RequestAdminAsync(family.Id));
         await Assert.ThrowsAsync<FamilyRuleException>(() => tablet.Sync.RequestAdminAsync(family.Id));
+    }
+
+    private async Task<Phone> RestoreAsync(string name, byte[] backup)
+    {
+        using var opened = await BackupFormat.OpenAsync(new MemoryStream(backup), "correct horse");
+        var phone = new Phone(name, _clock, _relay, null, opened.Manifest);
+        _phones.Add(phone);
+        await phone.Backup.ImportAsync(opened);
+        return phone;
+    }
+
+    [Fact]
+    public async Task A_restored_phone_is_the_same_admin_with_its_private_documents_and_keeps_syncing()
+    {
+        var (mom, dad, family) = await FamilyOfTwoAsync();
+        var passport = await mom.ImportAsync(family.Id, "passport-mrz.txt");
+        await mom.DocumentService.SetVisibilityAsync(passport.Id, Visibility.Private);
+        await Rounds(mom, dad);
+        _relay.Offline = true;
+        var unsent = await mom.ImportAsync(family.Id, "train-europe.txt"); // not delivered yet when the backup is made
+        var backup = await mom.BackUpAsync("correct horse");
+        _relay.Offline = false;
+
+        for (var time = 1; time <= 2; time++) // the same backup can be used again later
+        {
+            _clock.Advance(TimeSpan.FromDays(1));
+            var again = await RestoreAsync("Mom", backup);
+            await Rounds(again, dad);
+            Assert.True((await again.Families.GetAsync(family.Id))!.IsAdmin(again.Id));
+            Assert.NotNull((await again.DocumentService.GetAsync(passport.Id))!.Identity);
+            Assert.NotNull(await dad.DocumentService.GetAsync(unsent.Id));
+
+            var ticket = await again.ImportAsync(family.Id, time == 1 ? "bus-ticket.txt" : "event-ticket.txt");
+            await Rounds(again, dad);
+            Assert.NotNull(await dad.DocumentService.GetAsync(ticket.Id)); // not mistaken for a replay
+            Assert.Empty(again.Failures);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_backup_older_than_the_family_key_catches_up_with_an_invite(bool inPerson)
+    {
+        var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+        var backup = await grandpa.BackUpAsync("correct horse");
+        await mom.Sync.RemoveMemberAsync(family.Id, dad.Id); // new key and topic
+        await mom.SyncAsync();
+        var ticket = await mom.ImportAsync(family.Id, "hotel-booking.txt");
+        await mom.SyncAsync();
+        _clock.Advance(TimeSpan.FromDays(70)); // so long ago that nobody listens on the old topic any more
+
+        var restored = await RestoreAsync("Grandpa", backup);
+        await Rounds(restored, mom);
+        Assert.Null(await restored.DocumentService.GetAsync(ticket.Id));
+
+        if (inPerson)
+        {
+            await restored.Sync.JoinInPersonAsync(await mom.Sync.CreateInPersonInviteAsync(family.Id));
+        }
+        else
+        {
+            var invite = await mom.Sync.CreateRemoteInviteAsync(family.Id);
+            await restored.Sync.RequestRemoteJoinAsync(invite);
+            await mom.SyncAsync();
+            await mom.Sync.ApproveJoinAsync(family.Id, Assert.Single(await mom.Sync.PendingJoinsAsync(family.Id)).Member.MemberId);
+        }
+
+        await Rounds(restored, mom);
+        await Rounds(restored, mom);
+        Assert.NotNull(await restored.DocumentService.GetAsync(ticket.Id));
+        Assert.False((await restored.Families.GetAsync(family.Id))!.IsActiveMember(dad.Id));
+        Assert.Equal(2, (await mom.Families.GetAsync(family.Id))!.ActiveMembers.Count());
+    }
+
+    [Fact]
+    public async Task Any_member_can_rename_the_family_but_not_choose_admins()
+    {
+        var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+        async Task PublishAsync(Phone phone, Action<Family> change)
+        {
+            var mine = (await phone.Families.GetAsync(family.Id))!;
+            change(mine);
+            phone.Session.Stamp(mine);
+            await phone.Families.SaveAsync(mine);
+            await phone.Events.PublishAsync(new VaultChange(family.Id, RecordType.Family, family.Id));
+            await Rounds(phone, mom, grandpa);
+        }
+
+        await PublishAsync(dad, f => f.Rename("Our family", dad.Id));
+        Assert.Equal("Our family", (await mom.Families.GetAsync(family.Id))!.Name);
+        Assert.Equal("Our family", (await grandpa.Families.GetAsync(family.Id))!.Name);
+
+        // A modified app that slips a new admin into a rename: refused as a whole.
+        await PublishAsync(dad, f =>
+        {
+            f.Name = "Hijacked";
+            f.Find(grandpa.Id)!.Role = MemberRole.Admin;
+        });
+        Assert.Equal("Our family", (await mom.Families.GetAsync(family.Id))!.Name);
+        Assert.False((await mom.Families.GetAsync(family.Id))!.IsAdmin(grandpa.Id));
+    }
+
+    [Fact]
+    public async Task Removing_the_only_admin_costs_nobody_else_any_data()
+    {
+        var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+        var ticket = await mom.ImportAsync(family.Id, "hotel-booking.txt");
+        await Rounds(mom, dad, grandpa);
+
+        await dad.Sync.RemoveMemberAsync(family.Id, mom.Id);
+        await Rounds(dad, grandpa, mom);
+
+        foreach (var phone in new[] { dad, grandpa })
+        {
+            var now = (await phone.Families.GetAsync(family.Id))!;
+            Assert.Equal((2, 2, true), (now.KeyEpoch, now.ActiveMembers.Count(), now.IsAdmin(dad.Id)));
+            Assert.False((await phone.DocumentService.GetAsync(ticket.Id))!.IsDeleted);
+            Assert.Equal(FileAvailability.Present, (await phone.DocumentService.OpenFileAsync(ticket.Id)).Availability);
+        }
+
+        Assert.True(await mom.Sync.IsRemovedAsync(family.Id)); // she gets nothing new but keeps what she had
+        Assert.NotNull(await mom.DocumentService.GetAsync(ticket.Id));
+        Assert.Contains("Dad removed Mom from Sharma Family", grandpa.Notices);
+
+        // The family goes on: tickets sync, and Mom's new phone gets her old ticket back.
+        _clock.Advance(TimeSpan.FromDays(1));
+        var bus = await grandpa.ImportAsync(family.Id, "bus-ticket.txt");
+        var newMom = NewPhone("Mom");
+        await newMom.Sync.JoinInPersonAsync(await grandpa.Sync.CreateInPersonInviteAsync(family.Id));
+        await Rounds(newMom, grandpa, dad);
+        await Rounds(newMom, grandpa, dad);
+        Assert.NotNull(await dad.DocumentService.GetAsync(bus.Id));
+        Assert.Null(await mom.DocumentService.GetAsync(bus.Id));
+        Assert.Equal(FileAvailability.Present, (await newMom.DocumentService.OpenFileAsync(ticket.Id)).Availability);
+        Assert.Empty(dad.Failures.Concat(grandpa.Failures).Concat(newMom.Failures));
+    }
+
+    [Fact]
+    public async Task A_member_removes_an_ordinary_member_and_stays_a_member()
+    {
+        var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+        await dad.Sync.RemoveMemberAsync(family.Id, grandpa.Id);
+        await Rounds(dad, mom, grandpa);
+        var moms = (await mom.Families.GetAsync(family.Id))!;
+        Assert.Equal((2, false, false, true), (moms.KeyEpoch, moms.IsActiveMember(grandpa.Id), moms.IsAdmin(dad.Id), moms.IsAdmin(mom.Id)));
+        Assert.True(await grandpa.Sync.IsRemovedAsync(family.Id));
+
+        var ticket = await mom.ImportAsync(family.Id, "bus-ticket.txt");
+        await Rounds(mom, dad, grandpa);
+        Assert.NotNull(await dad.DocumentService.GetAsync(ticket.Id));
+        Assert.Null(await grandpa.DocumentService.GetAsync(ticket.Id));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(20)]
+    public async Task A_phone_that_was_off_during_removals_catches_up_by_itself(int days)
+    {
+        var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+        await dad.Sync.RemoveMemberAsync(family.Id, mom.Id); // Grandpa's phone is off from here
+        await dad.SyncAsync();
+        var aunt = NewPhone("Aunt");
+        await aunt.Sync.JoinInPersonAsync(await dad.Sync.CreateInPersonInviteAsync(family.Id));
+        await Rounds(aunt, dad);
+        var hers = await aunt.ImportAsync(family.Id, "bus-ticket.txt");
+        await Rounds(aunt, dad);
+        var cousin = NewPhone("Cousin");
+        await cousin.Sync.JoinInPersonAsync(await dad.Sync.CreateInPersonInviteAsync(family.Id));
+        await Rounds(cousin, dad, aunt);
+        await aunt.Sync.RemoveMemberAsync(family.Id, cousin.Id); // a second key change, by someone Grandpa never met
+        await Rounds(aunt, dad);
+        _clock.Advance(TimeSpan.FromDays(days));
+
+        var his = await grandpa.ImportAsync(family.Id, "event-ticket.txt"); // added before he is back in touch
+        await Rounds(grandpa, dad, aunt);
+        await Rounds(grandpa, dad, aunt);
+
+        var grandpas = (await grandpa.Families.GetAsync(family.Id))!;
+        Assert.Equal(3, grandpas.KeyEpoch);
+        Assert.Equal(new[] { aunt.Id, dad.Id, grandpa.Id }.Order(), grandpas.ActiveMembers.Select(m => m.MemberId).Order());
+        Assert.NotNull(await grandpa.DocumentService.GetAsync(hers.Id));
+        Assert.NotNull(await aunt.DocumentService.GetAsync(his.Id));
+        Assert.Empty(grandpa.Failures.Concat(dad.Failures).Concat(aunt.Failures));
+    }
+
+    [Fact]
+    public async Task A_phone_nobody_answered_keeps_asking()
+    {
+        var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+        await dad.Sync.RemoveMemberAsync(family.Id, mom.Id);
+        _clock.Advance(TimeSpan.FromDays(1));
+        for (var hours = 0; hours < 48; hours += 6) // Grandpa is on, Dad is off
+        {
+            await grandpa.SyncAsync();
+            _clock.Advance(TimeSpan.FromHours(6));
+        }
+
+        await Rounds(dad, grandpa);
+        await Rounds(dad, grandpa);
+        Assert.Equal(2, (await grandpa.Families.GetAsync(family.Id))!.KeyEpoch);
+    }
+
+    [Fact]
+    public async Task Two_removals_at_the_same_moment_end_in_one_family()
+    {
+        for (var attempt = 0; attempt < 4; attempt++) // which key wins is random
+        {
+            var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+            var phones = new List<Phone> { mom, dad, grandpa };
+            foreach (var name in new[] { "Aunt", "Uncle" })
+            {
+                var phone = NewPhone(name);
+                await phone.Sync.JoinInPersonAsync(await mom.Sync.CreateInPersonInviteAsync(family.Id));
+                phones.Add(phone);
+                await Rounds([.. phones]);
+            }
+
+            var (aunt, uncle) = (phones[3], phones[4]);
+            _relay.Delayed = true;
+            await dad.Sync.RemoveMemberAsync(family.Id, mom.Id);
+            await grandpa.Sync.RemoveMemberAsync(family.Id, uncle.Id);
+            _relay.Delayed = false;
+            var fromDad = await dad.ImportAsync(family.Id, "bus-ticket.txt");
+            var fromGrandpa = await grandpa.ImportAsync(family.Id, "event-ticket.txt");
+            await Rounds(dad, grandpa, aunt, mom, uncle);
+            await Rounds(dad, grandpa, aunt, mom, uncle);
+
+            var states = new List<(int, string)>();
+            foreach (var phone in new[] { dad, grandpa, aunt })
+            {
+                var f = (await phone.Families.GetAsync(family.Id))!;
+                states.Add((f.KeyEpoch, f.RelayTopic));
+                Assert.False(f.IsActiveMember(mom.Id));
+                Assert.False(f.IsActiveMember(uncle.Id));
+                Assert.Contains(f.ActiveMembers, m => m.Role == MemberRole.Admin);
+                Assert.NotNull(await phone.DocumentService.GetAsync(fromDad.Id));
+                Assert.NotNull(await phone.DocumentService.GetAsync(fromGrandpa.Id));
+            }
+
+            Assert.Single(states.Distinct());
+            Assert.True(states[0].Item1 >= 3); // the winning key had been given to one of the removed people
+        }
+    }
+
+    [Fact]
+    public async Task Others_hear_about_a_new_ticket_once_and_only_when_its_file_is_there()
+    {
+        var (mom, dad, family) = await FamilyOfTwoAsync();
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        var ticket = await mom.ImportAsync(family.Id, "bus-ticket.txt");
+        await mom.SyncAsync();
+        _clock.Advance(TimeSpan.FromHours(4)); // the file has expired on the relay, the details haven't
+        await dad.SyncAsync();
+        Assert.NotNull(await dad.DocumentService.GetAsync(ticket.Id));
+        Assert.Empty(dad.Added);
+
+        await mom.SyncAsync(); // sends the file again
+        await dad.SyncAsync();
+        Assert.Equal([$"Mom: {ticket.Id}"], dad.Added);
+        Assert.Equal(FileAvailability.Present, (await dad.DocumentService.OpenFileAsync(ticket.Id)).Availability);
+
+        var edited = (await dad.DocumentService.GetAsync(ticket.Id))!;
+        edited.Title = "Bus home";
+        await dad.DocumentService.UpdateAsync(edited, [TravelDocument.Fields.Title]);
+        await Rounds(dad, mom);
+        Assert.Single(dad.Added); // an edit isn't news
+        Assert.Empty(mom.Added);  // nor is her own ticket
+    }
+
+    [Fact]
+    public async Task A_new_ticket_is_announced_without_its_file_if_the_sender_stays_offline()
+    {
+        var (mom, dad, family) = await FamilyOfTwoAsync();
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        var ticket = await mom.ImportAsync(family.Id, "bus-ticket.txt");
+        await mom.SyncAsync();
+        _clock.Advance(TimeSpan.FromHours(4));
+        await dad.SyncAsync();
+        Assert.Empty(dad.Added);
+        _clock.Advance(TimeSpan.FromMinutes(61));
+        await dad.SyncAsync();
+        Assert.Equal([$"Mom: {ticket.Id}"], dad.Added);
+    }
+
+    [Fact]
+    public async Task Someone_who_just_joined_is_not_told_about_every_old_ticket()
+    {
+        var (mom, dad, family) = await FamilyOfTwoAsync();
+        var old = await mom.ImportAsync(family.Id, "hotel-booking.txt");
+        await Rounds(mom, dad);
+        _clock.Advance(TimeSpan.FromHours(1));
+        var aunt = NewPhone("Aunt");
+        await aunt.Sync.JoinInPersonAsync(await mom.Sync.CreateInPersonInviteAsync(family.Id));
+        await Rounds(aunt, mom, dad);
+        await Rounds(aunt, mom, dad);
+        Assert.NotNull(await aunt.DocumentService.GetAsync(old.Id));
+        Assert.Empty(aunt.Added);
+    }
+
+    [Theory]
+    [InlineData(8)]
+    [InlineData(9)]
+    public async Task Removing_works_in_a_large_family(int size)
+    {
+        var (mom, dad, family) = await FamilyOfTwoAsync();
+        var phones = new List<Phone> { mom, dad };
+        for (var i = 3; i <= size; i++)
+        {
+            var phone = NewPhone($"Family member {i}");
+            await phone.Sync.JoinInPersonAsync(await mom.Sync.CreateInPersonInviteAsync(family.Id));
+            phones.Add(phone);
+            await Rounds(phone, mom);
+        }
+
+        await dad.SyncAsync();
+        Assert.Empty(phones.SelectMany(p => p.Failures).Select(f => f.Message));
+        await dad.Sync.RemoveMemberAsync(family.Id, phones[^1].Id);
+        foreach (var phone in phones[..^1])
+        {
+            await phone.SyncAsync();
+            Assert.Equal(2, (await phone.Families.GetAsync(family.Id))!.KeyEpoch);
+        }
+
+        await phones[^1].SyncAsync();
+        Assert.True(await phones[^1].Sync.IsRemovedAsync(family.Id));
+        Assert.Empty(phones.SelectMany(p => p.Failures).Select(f => f.Message));
+    }
+
+    [Fact]
+    public async Task Removing_someone_without_internet_changes_nothing()
+    {
+        var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+        _relay.Offline = true;
+        await Assert.ThrowsAnyAsync<Exception>(() => dad.Sync.RemoveMemberAsync(family.Id, grandpa.Id));
+        var dads = (await dad.Families.GetAsync(family.Id))!;
+        Assert.Equal((1, true), (dads.KeyEpoch, dads.IsActiveMember(grandpa.Id)));
+
+        _relay.Offline = false;
+        await dad.Sync.RemoveMemberAsync(family.Id, grandpa.Id);
+        await Rounds(dad, mom, grandpa);
+        Assert.Equal(2, (await mom.Families.GetAsync(family.Id))!.KeyEpoch);
+        Assert.True(await grandpa.Sync.IsRemovedAsync(family.Id));
     }
 
     [Fact]

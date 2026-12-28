@@ -21,6 +21,7 @@ The design builds on Use It Before's proven `NtfyRelay` and `SyncCodec`, with si
 | `Core.Sync/FamilySync.cs` | The sync cycle, outbox writer (local changes), publishing, keys |
 | `Core.Sync/FamilySync.Apply.cs` | Verifying and applying incoming changes (incl. membership rules) |
 | `Core.Sync/FamilySync.Files.cs` | File requests, chunked sending/receiving, verification |
+| `Core.Sync/FamilySync.Added.cs` | "Someone added a ticket", once it is complete here (C-041) |
 | `Core.Sync/FamilySync.Membership.cs` | Create family, invites, joins, approve/reject, remove, rotate, leave |
 | `Storage.Sqlite/SqliteSyncStore.cs` + migration 2 | `change_log`, `outbox` tables |
 | `tests/Core.Sync.Tests` | 15 tests: several complete phones through an in-memory relay that expires messages like ntfy.sh |
@@ -103,18 +104,28 @@ ntfy.sh keeps messages about 12 h. A phone that hasn't synced for 11 h assumes i
 **Remote text invite (approved design point 1):** the text holds **no family key**: just the relay, a fresh join topic, a join secret and the admin's public keys.
 1. The joiner sends its keys + HMAC proof, **sealed to the admin's agreement key** (ECIES), to the join topic.
 2. Both phones compute the **6-digit safety code** from both public keys and the secret. The people compare it by phone call.
-3. The admin taps Approve. The member is added, and the family snapshot + key are sealed to the joiner's device key and **signed by the admin**.
-4. The joiner verifies the admin's signature (key from the invite) and opens the approval. Done.
+3. The admin taps Approve. The member is added, and the family key, epoch and topic are sealed to the joiner's device key and **signed by the admin**. The family record is published on the family's topic (it doesn't fit in this message, C-042).
+4. The joiner verifies the admin's signature (key from the invite), opens the approval and stores a provisional family, exactly as after a QR scan; the signed family record then admits it.
 
 Rejection is a signed "no". A forged request (wrong secret) never even appears for approval (tested).
 
-**Remove (C-009):** the admin marks the member removed, then **rotates**: epoch+1, a new random key and a new topic. The new key is **sealed separately to each remaining member's device key** and announced in a signed `rekey` on the **old** topic, where everyone still listens. Members switch over. The removed phone can decrypt the announcement's envelope but finds no key for itself, sees itself removed in the signed family record, and stops syncing. Tested: after removal, a new document reaches Grandpa but not Dad.
+**Remove (C-009, C-039):** any member marks the other removed, then **rotates**: epoch+1, a new random key and a new topic. The new key is **sealed separately to each remaining member's device key** and announced in a signed `rekey` on the **old** topic, where everyone still listens. Members switch over. The removed phone can decrypt the announcement's envelope but finds no key for itself, sees itself removed in the signed family record, and stops syncing. Tested: after removal, a new document reaches Grandpa but not Dad.
+
+**Removal by any member (C-039):**
+- Whoever removes the last admin becomes admin in the same record. Other phones accept that only if every admin they know is marked removed in it.
+- The announcement goes out before anything is stored, so a failed connection changes nothing; a second try reuses the same key and topic in case the first one did arrive. If the sealed keys don't fit in one message they are spread over several.
+- A "removed" mark is never undone by another record: it is put back and the merged record published.
+- **Two key changes at the same moment** give two topics for one epoch. Every phone picks the topic with the higher name; those on the other one move over, send their records again and ask for the rest. If the winning key had been given to someone the other person removed, the key is changed once more. Not covered: two people removing *each other* in the same few seconds, where one side may need a new invite.
+- **Catch-up:** old topics are read for 60 days. A phone that was off sends its state request there with its old key; any member answers with the current family and the current key sealed to that phone alone. A phone that hears from nobody for 11 h asks again, until someone answers. The answer rests on one member's word, because the records in between may be gone or signed by people that phone never met.
+- Replay numbers are kept per key epoch, so a message still waiting on the old topic isn't mistaken for a replay.
+
+**New tickets (C-041):** a document that arrives for the first time, was added by someone else and is newer than this member's joining is remembered until its files are here (at most an hour), then announced once.
 
 **Leave:** the member publishes their own removal, then wipes the family's data and keys from their phone. The **lead admin** (lowest member id among active admins, so two admins never rotate at once) sees it and rotates automatically.
 
 **Replace a lost admin (C-034):** members sign a `vote` change naming the candidate, the current admins and the key epoch. Each phone counts the votes itself against the members' pinned keys. When the candidate voted too and more than half of the members an admin had accepted agree (minimum two), the candidate's phone makes itself admin, and the others accept its family records and `rekey`. A vote stops counting as soon as the admins or the epoch change, so it can't be reused. Votes are sent before other changes and stay in the change log, so a phone that was away can check them too. Trade-off: a majority of members can add an admin even if the old one is still active; the old admin's phone shows a notice.
 
-**Invites by members (C-035):** any admitted member can run both invite protocols above ("admin" there means the member who invites). A family record signed by a non-admin is accepted only if it does nothing but add ordinary members. The last admin-signed record is sent along as a `base` change, so a phone that missed it can still check. If two members invite at the same moment, a phone that sees both puts the missing member back and publishes the merged record. Limits: phones older than 0.1.4 refuse such records; if an admin rotates the key before their phone has seen a member's new invitee, that person must be removed and invited again.
+**Invites by members (C-035):** any admitted member can run both invite protocols above ("admin" there means the member who invites). A family record signed by a non-admin is accepted only if it does nothing but add ordinary members, rename the family (C-037) or remove members (C-039). The last admin-signed record is sent along as a `base` change, so a phone that missed it can still check. If two members invite at the same moment, a phone that sees both puts the missing member back and publishes the merged record. Limits: phones older than 0.1.4 refuse such records; if someone changes the key before their phone has seen a member's new invitee, that person must be invited again.
 
 ### 8. Privacy details
 - **Private documents** are never published. If a document was shared and then made private, a **content-free tombstone** (id and version only) is sent, so other phones delete their copy (C-011, tested).
@@ -136,7 +147,7 @@ Rejection is a signed "no". A forged request (wrong secret) never even appears f
 | In-memory relay for tests | 15 realistic multi-phone scenarios in ~13 s, including expiry | Testing against ntfy.sh (slow, flaky, rate limits) |
 
 ## Edge cases covered by tests
-Join (both kinds), forged remote join, rejected join, documents and files reaching other phones, edits flowing back, deletes, removal with rotation (removed phone cut off), 2 days offline catch-up, private withdrawal, attacker messages (wrong key, junk), **replayed genuine message**, chunked file reassembly, view-on-demand after attachment expiry, leaving (wipe + automatic rotation), offline outbox.
+Join (both kinds), forged remote join, rejected join, documents and files reaching other phones, edits flowing back, deletes, removal with rotation (removed phone cut off), 2 days offline catch-up, private withdrawal, attacker messages (wrong key, junk), **replayed genuine message**, chunked file reassembly, view-on-demand after attachment expiry, leaving (wipe + automatic rotation), offline outbox, removing the only admin without anyone losing data, two removals at once, a phone off for 20 days during two key changes, removal while offline, a family of nine, new-ticket notices.
 
 ## Interview Q&A
 **Q: How do family members sync without a server?**
@@ -146,7 +157,7 @@ A: Each phone holds the whole vault. Changes are signed by the author's device k
 A: Messages must decrypt with the family key, be signed by a current member's device key, and carry a sequence number higher than the last one seen from that member. Junk, wrong-key messages and replays are all dropped silently (tested).
 
 **Q: How do you remove someone from an end-to-end encrypted group?**
-A: Key rotation. The admin generates a new key and a new topic and seals the key individually to each remaining member's public key. The announcement goes out on the old topic, so everyone can receive it, but only the remaining members can open their sealed key. The removed phone stays on the dead topic with the old key. Data it already had can't be recalled, and the UI says so honestly.
+A: Key rotation. The member who removes them generates a new key and a new topic and seals the key individually to each remaining member's public key. The announcement goes out on the old topic, so everyone can receive it, but only the remaining members can open their sealed key. The removed phone stays on the dead topic with the old key. Data it already had can't be recalled, and the UI says so honestly.
 
 **Q: What happens if two phones edit the same document?**
 A: Whole-record last-writer-wins by hybrid logical clock, which is deterministic on every phone. One protection: a field a person edited by hand isn't overwritten by an automatic change from another phone.

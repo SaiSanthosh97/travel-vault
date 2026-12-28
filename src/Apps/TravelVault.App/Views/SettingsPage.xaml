@@ -58,6 +58,13 @@
                 <Button Text="{x:Static s:AppResources.Family_Travelers}" Command="{Binding TravelersCommand}" Style="{StaticResource OutlineButton}" />
                 <Button Text="{x:Static s:AppResources.Deleted_Title}" Command="{Binding RecentlyDeletedCommand}" Style="{StaticResource OutlineButton}" />
 
+                <!-- Backup -->
+                <Label Text="{x:Static s:AppResources.Backup_Title}" Style="{StaticResource SectionLabel}" />
+                <Label Text="{x:Static s:AppResources.Backup_Help}" Style="{StaticResource Subtle}" />
+                <Label Text="{Binding BackupStatus}" />
+                <Button Text="{x:Static s:AppResources.Backup_Share}" Command="{Binding ShareBackupCommand}" />
+                <Button Text="{x:Static s:AppResources.Backup_Downloads}" Command="{Binding BackUpToDownloadsCommand}" Style="{StaticResource OutlineButton}" />
+
                 <!-- App -->
                 <Label Text="{x:Static s:AppResources.Settings_App}" Style="{StaticResource SectionLabel}" />
                 <Label Text="{Binding VersionText}" Style="{StaticResource Subtle}" />

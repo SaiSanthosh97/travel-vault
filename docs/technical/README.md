@@ -14,7 +14,7 @@ One document per implemented feature (D55). Each explains **what** was built, **
 | [TD-08](TD-08-Search.md) | Global search with FTS5, city aliases, safe queries, ranking | `Core.Search`, `Storage.Sqlite` | Implemented |
 | [TD-09](TD-09-Reminder-Planning.md) | Offline reminder planning with stable keys | `Core.Reminders` | Implemented |
 | [TD-10](TD-10-Serverless-Sync.md) | Serverless sync: wire format, signed changes, cycle, conflicts, 12-hour window, files, joins, removal & key rotation | `Core.Sync`, `Core.Relay` | Implemented |
-| [TD-11](TD-11-Backup-and-First-Launch.md) | First launch, unlock, erase everything (backup & restore removed by C-020) | `Storage.Sqlite`, `Core.Vault` | Partly superseded |
+| [TD-11](TD-11-Backup-and-First-Launch.md) | First launch, unlock, erase everything (backup & restore: password-protected since C-036) | `Storage.Sqlite`, `Core.Vault` | Partly superseded |
 | [TD-12](TD-12-Android-App.md) | The Android app: screens, composition, share target, lock, reminders, background sync, device components | `TravelVault.App`, `Device.*` | Implemented |
 | [TD-13](TD-13-Form-Reading-and-Ticket-Card.md) | Reading tickets as forms by word position (IRCTC/RailOne, IndiGo, MakeMyTrip, redBus, Booking.com) and the ticket-card screen | `Core.Parsing`, `Device.Vision`, app Document page | Implemented |
 | [TD-14](TD-14-Ticket-Form-Trips-and-Home-Cards.md) | One short form for every ticket (pre-filled, confirmed, no orange), grouping tickets into trips by asking about the return journey, Home flash cards per trip | App: import form, trip screen, Home | Implemented |

@@ -36,7 +36,8 @@ public sealed class ReminderService(VaultHost host, AppSettings settings)
                     s.Session.MemberId,
                     options,
                     s.Session.Now,
-                    TimeZoneInfo.Local);
+                    TimeZoneInfo.Local,
+                    await s.Trips.ListAsync(family.Id));
                 all.AddRange(plan.Select(r => new ScheduledReminder(r.Key, r.FireAtUtc, r.Title, r.Body, r.DocumentId)));
             }
 

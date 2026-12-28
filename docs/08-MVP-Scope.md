@@ -15,12 +15,12 @@ The MVP is the full first release I will implement after sign-off. "In" means bu
 | Duplicates | Exact skip, strong-match merge prompt, weak-match hint, merge into versions |
 | Trips | Auto-suggest + confirm/rename/merge/split, Upcoming/Ongoing/Completed, "Next up" card |
 | Boarding passes | Auto-link to segment + passenger, grouped view, full-brightness barcode view |
-| Notifications | 24 h / 3 h, missing boarding pass, trip tomorrow (my/all setting), visa/passport expiry, backup reminder; restored after reboot |
+| Notifications | 24 / 12 / 6 / 3 / 1 h, trip started, ticket added by someone, missing boarding pass, trip tomorrow (my/all setting), visa/passport expiry, backup reminder; restored after reboot |
 | Search | FTS across city/airport/passenger/provider/PNR/free text, with filters |
 | Access | In-app viewer (PDF + images), fetch-on-view, Save to phone, Share |
 | Sync | ntfy relay (configurable URL), signed + encrypted envelopes, HLC merge, chunked files, state/file requests, background job, outbox |
 | Security | Everything in [07-Security-Model](07-Security-Model.md) incl. app lock, encrypted DB/files, FLAG_SECURE, no Android backup, strict mode |
-| Backup | ~~Encrypted export/import with recovery code~~ (removed by C-020) |
+| Backup | ~~Encrypted export/import with recovery code~~ (removed by C-020; back with a password in 0.1.5, C-036) |
 | Updates | GitHub Releases check + verified download (from Use It Before) |
 | UI | Material 3, Use It Before palette, light/dark, font scaling, TalkBack labels |
 | Quality | xUnit tests per Core component + Storage; synthetic ticket fixtures in `samples/`; GitHub Actions CI building and testing (APK build job included) |

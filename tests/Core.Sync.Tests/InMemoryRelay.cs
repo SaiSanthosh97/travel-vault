@@ -22,6 +22,9 @@ internal sealed class InMemoryRelay(IClock clock) : IRelay, IRelayFactory
 
     public bool Offline { get; set; }
 
+    /// <summary>What others post isn't visible yet: two phones acting at the same moment.</summary>
+    public bool Delayed { get; set; }
+
     public IRelay For(string serverUrl) => this;
 
     public Task<string> PublishAsync(string topic, string text, CancellationToken cancellationToken = default) => Add(topic, text, null);
@@ -47,7 +50,7 @@ internal sealed class InMemoryRelay(IClock clock) : IRelay, IRelayFactory
         ThrowIfOffline();
         lock (_gate)
         {
-            var kept = _topics.GetValueOrDefault(topic, []).Where(m => clock.UtcNow - m.Message.Time < MessageRetention).ToList();
+            var kept = _topics.GetValueOrDefault(topic, []).Where(m => !Delayed && clock.UtcNow - m.Message.Time < MessageRetention).ToList();
             var index = since is null ? -1 : kept.FindIndex(m => m.Message.Id == since);
             return Task.FromResult<IReadOnlyList<RelayMessage>>(kept.Skip(index + 1).Select(m => m.Message).ToList());
         }
@@ -79,6 +82,11 @@ internal sealed class InMemoryRelay(IClock clock) : IRelay, IRelayFactory
     private Task<string> Add(string topic, string text, Uri? attachment)
     {
         ThrowIfOffline();
+        if (text.Length > NtfyRelay.MaxMessageLength)
+        {
+            throw new ArgumentException($"Too long for ntfy: {text.Length}");
+        }
+
         lock (_gate)
         {
             var id = (++_nextId).ToString("D8", CultureInfo.InvariantCulture);

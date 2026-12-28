@@ -1,4 +1,5 @@
 using System.Text;
+using TravelVault.Core.Backup;
 using TravelVault.Core.Common;
 using TravelVault.Core.Parsing;
 using TravelVault.Core.Relay;
@@ -13,12 +14,14 @@ internal sealed class Phone : IDisposable
 {
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "tv-phone-" + Guid.NewGuid().ToString("N"));
 
-    public Phone(string name, ManualClock clock, IRelayFactory relay, SyncOptions? options = null)
+    public Phone(string name, ManualClock clock, IRelayFactory relay, SyncOptions? options = null, BackupManifest? restored = null)
     {
         Name = name;
         Directory.CreateDirectory(_folder);
         var (ring, _) = KeyRing.CreateNew(new InMemoryKeyVault());
-        Session = new VaultSession(Ids.New(), name, ring, DeviceKeyPair.Create(), clock);
+        Session = restored is null
+            ? new VaultSession(Ids.New(), name, ring, DeviceKeyPair.Create(), clock)
+            : new VaultSession(restored.MemberId, name, ring, DeviceKeyPair.Import(restored.SigningPrivateKey, restored.AgreementPrivateKey), clock);
         Database = VaultDatabase.Open(Path.Combine(_folder, "vault.db"), ring.DatabaseKey());
 
         Documents = new SqliteDocumentRepository(Database);
@@ -36,11 +39,13 @@ internal sealed class Phone : IDisposable
         var requester = new DeferredRequester();
         DocumentService = new DocumentService(Session, Documents, files, fileKeys, requester, Events);
         Import = new ImportService(Session, new ContentExtractor(new NoOcr(), new NoBarcodes(), new NoPages()), Documents, travelerRepo, files, fileKeys, Travelers, Events);
+        Backup = new BackupService(Session, Families, travelerRepo, Documents, trips, new SqliteSyncStore(Database), settings, DocumentService, new DeviceIdentityStore(settings, ring));
         Sync = new FamilySync(Session, Families, Documents, travelerRepo, trips, DocumentService, Travelers, fileKeys, files,
             new SqliteSyncStore(Database), settings, relay, Events, Path.Combine(_folder, "incoming"), options);
         requester.Target = Sync;
         Events.Add(Sync);
         Sync.Notice += (_, message) => Notices.Add(message);
+        Sync.Added += added => Added.Add($"{added.Who}: {string.Join(", ", added.Documents.Select(d => d.Id))}");
         Sync.Failed += ex => Failures.Add(ex);
     }
 
@@ -64,9 +69,22 @@ internal sealed class Phone : IDisposable
 
     public ImportService Import { get; }
 
+    public BackupService Backup { get; }
+
     public FamilySync Sync { get; }
 
+    public async Task<byte[]> BackUpAsync(string password)
+    {
+        var (signing, agreement) = Session.DeviceKeys.ExportPrivate();
+        await new DeviceIdentityStore(new SqliteSettings(Database), Session.KeyRing).SaveAsync(new DeviceIdentity(Id, Name, signing, agreement));
+        using var file = new MemoryStream();
+        await Backup.ExportAsync(file, password, iterations: 1000);
+        return file.ToArray();
+    }
+
     public List<string> Notices { get; } = [];
+
+    public List<string> Added { get; } = [];
 
     public List<Exception> Failures { get; } = [];
 

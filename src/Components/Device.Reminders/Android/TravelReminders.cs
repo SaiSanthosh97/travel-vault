@@ -17,6 +17,7 @@ public static class TravelReminders
 {
     public const string ExtraDocumentId = "travelvault.documentId";
     internal const string ChannelId = "travel-reminders";
+    private const string FamilyChannelId = "family-updates";
     internal const string ExtraKey = "key";
     internal const string ExtraTitle = "title";
     internal const string ExtraBody = "body";
@@ -45,6 +46,18 @@ public static class TravelReminders
         };
         Manager.CreateNotificationChannel(channel);
     }
+
+    /// <summary>A second channel, so family news can be silenced in Android's settings without losing the reminders.</summary>
+    public static void AddFamilyChannel(string name, string description) =>
+        Manager.CreateNotificationChannel(new NotificationChannel(FamilyChannelId, name, NotificationImportance.Default)
+        {
+            Description = description,
+            LockscreenVisibility = NotificationVisibility.Private,
+        });
+
+    /// <summary>Shows family news now ("Asha added a ticket"); tapping opens the document, or the app if there is none.</summary>
+    public static void ShowFamilyNews(string key, string title, string body, string? documentId, string lockScreenText) =>
+        Show(key, title, body, documentId, FamilyChannelId, lockScreenText);
 
     /// <summary>False when Android needs the user to allow "Alarms &amp; reminders" for on-the-minute reminders.</summary>
     public static bool CanRingOnTime =>
@@ -91,7 +104,7 @@ public static class TravelReminders
         Log.Info("TravelVault", $"Reminders scheduled: {reminders.Count}{(CanRingOnTime ? "" : " (may be a few minutes late)")}");
     }
 
-    internal static void Show(string key, string title, string body, string? documentId)
+    internal static void Show(string key, string title, string body, string? documentId, string channel = ChannelId, string? lockScreenText = null)
     {
         var context = AppContext;
         var launch = context.PackageManager!.GetLaunchIntentForPackage(context.PackageName!)!;
@@ -104,13 +117,13 @@ public static class TravelReminders
         var id = IdFor(key);
         var open = PendingIntent.GetActivity(context, id, launch, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
 
-        // On the lock screen only "Travel reminder" is shown; the details appear after unlocking.
-        var publicVersion = new Notification.Builder(context, ChannelId)
+        // On the lock screen only "Travel reminder" (or similar) is shown; the details appear after unlocking.
+        var publicVersion = new Notification.Builder(context, channel)
             .SetSmallIcon(_smallIcon)
-            .SetContentTitle(_lockScreenText)
+            .SetContentTitle(lockScreenText ?? _lockScreenText)
             .Build();
 
-        var notification = new Notification.Builder(context, ChannelId)
+        var notification = new Notification.Builder(context, channel)
             .SetSmallIcon(_smallIcon)
             .SetContentTitle(title)
             .SetContentText(body)
@@ -119,7 +132,7 @@ public static class TravelReminders
             .SetAutoCancel(true)
             .SetVisibility(NotificationVisibility.Private)
             .SetPublicVersion(publicVersion)
-            .SetCategory(Notification.CategoryReminder)
+            .SetCategory(channel == ChannelId ? Notification.CategoryReminder : Notification.CategorySocial)
             .Build();
         Manager.Notify(id, notification);
     }

@@ -11,6 +11,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Core.Backup\Core.Backup.csproj" />
     <ProjectReference Include="..\Core.Common\Core.Common.csproj" />
     <ProjectReference Include="..\Core.Documents\Core.Documents.csproj" />
     <ProjectReference Include="..\Core.Families\Core.Families.csproj" />

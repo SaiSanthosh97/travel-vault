@@ -23,6 +23,7 @@
 
                 <Label Text="{x:Static s:AppResources.Welcome_NewPhone}" Style="{StaticResource SectionLabel}" Margin="0,24,0,0" />
                 <Label Text="{x:Static s:AppResources.Welcome_NewPhoneHelp}" Style="{StaticResource Subtle}" />
+                <Button Text="{x:Static s:AppResources.Restore_Title}" Command="{Binding RestoreCommand}" Style="{StaticResource OutlineButton}" />
                 <Label Text="{x:Static s:AppResources.Welcome_Privacy}" Style="{StaticResource Subtle}" Margin="0,16,0,0" />
             </VerticalStackLayout>
         </ScrollView>

@@ -73,6 +73,7 @@ Core services need the unlocked session (member id, key ring), which doesn't exi
   - `AndroidKeystoreVault`: AES-256-GCM key in the Keystore, **StrongBox first**, falling back to the TEE.
   - `AppLock`: BiometricPrompt with `BIOMETRIC_WEAK | DEVICE_CREDENTIAL`.
   - `ScreenSecurity`: FLAG_SECURE, barcode brightness + keep screen on.
+- **Device.Vision, `QrCameraView`:** live QR scanning (C-043). One preview frame at a time goes to ML Kit in memory; the camera is held only while the view is visible. It uses the original camera API (obsolete, but present in every Android version) because CameraX needs newer AndroidX libraries than .NET MAUI 10 supports (compare C-015).
 - **Device.Reminders:**
   - `TravelReminders.ScheduleAll` makes the alarms match the plan exactly: each key becomes its own PendingIntent, and keys that are gone are cancelled.
   - The notification text lives **only inside the alarm intent**, never in a file. SharedPreferences hold just the keys.

@@ -258,7 +258,14 @@ The user: "we are complicating too much". Answers to the questions asked: pre-fi
 | D65 | Grouping into trips | After saving a journey the app asks **"Is there a return or onward journey?"**: add the next ticket now (it joins the same trip), add this one to an existing trip, or no. A new trip is named **"Trip to <destination>"** by default and can be renamed. A trip shows its journeys in order (Onward / Return, or Journey 1, 2, 3…); tapping one opens its ticket; "Add a ticket to this trip" is on the trip screen. (C-031) |
 | D66 | Home | Home shows **flash cards, one per upcoming or ongoing trip** (a single ticket not in a trip is its own card), soonest first, swiped sideways. Each card: trip name, dates, number of journeys, the next journey (route, date and time, seat). Tapping opens the trip (or the ticket). (C-032) |
 | D67 | Lost admin | If the only admin's phone or app is gone, the members left can choose a new admin: more than half of the members an admin had accepted must agree, never fewer than two. With only one such member left, they start a new family. An only admin is advised to add a second. (C-034) |
-| D68 | Who can invite | Every member can invite, in person or by message. Only admins remove people, rename the family and choose admins. (C-035) |
+| D68 | Who can invite | Every member can invite, in person or by message. Only admins choose admins. (C-035; removing: D72) |
+| D69 | Backup and restore (supersedes D57) | One **password-protected backup file** with everything on the phone, made from Settings and kept where the user chooses. Restoring it on a new or reset phone continues as the same family member. No automatic backup; a forgotten password can't be recovered. (C-036) |
+| D70 | Family name | Every member can rename the family. (C-037) |
+| D71 | Viewing and sharing tickets | Pages zoom with pinch or double-tap. Share is beside View and in the viewer. Travel Vault appears in every app's share menu; files it can't use are refused with a message. (C-038) |
+| D72 | Removing people | Every member can remove any other member, also an admin. Removing the only admin makes the remover admin. Everyone else keeps all documents. A phone that was off meanwhile catches up by itself. (C-039) |
+| D73 | Travel reminders (changes D21) | 24, 12, 6, 3 and 1 hour before each flight, train or bus; hotels and events 24 and 3 hours. "Happy Journey!" once, when the trip's first journey starts. (C-040) |
+| D74 | New tickets | When someone adds a ticket, the others get a notification after it has fully synced to their phone, file included. (C-041) |
+| D75 | Scanning an invite | A live camera view reads the QR code by itself, like a payment app; no photo is taken. (C-043) |
 
 ## Round 13 — Daily use feedback (2026-11-18)
 

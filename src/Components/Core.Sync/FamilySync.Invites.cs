@@ -6,20 +6,25 @@ using TravelVault.Core.Vault;
 namespace TravelVault.Core.Sync;
 
 /// <summary>
-/// Invitations by members who aren't admins (C-035). Their family record is accepted only if it does nothing but add
-/// ordinary members. Two details keep every phone in step:
+/// Changes by members who aren't admins (C-035, C-037, C-039). Their family record is accepted only if it does nothing
+/// but add ordinary members, rename the family or remove members. Two details keep every phone in step:
 /// the last admin-signed record travels along ("base"), so a phone that missed it can still check what was added;
-/// and when two members invite at the same moment, their additions are merged instead of one refusing the other.
+/// and when two members change the list at the same moment, both changes are kept instead of one refusing the other.
 /// </summary>
 public sealed partial class FamilySync
 {
     internal const string BaseType = "base";
 
-    /// <summary>Only adds ordinary, active members with new keys; everything else is exactly as before.</summary>
-    private static bool IsMemberInvite(Family local, Family incoming, string author)
+    /// <summary>
+    /// Only adds ordinary, active members with new keys, renames the family or marks members removed (which also moves
+    /// the family to a new key and topic). Roles stay, except that someone must become admin when no other is left.
+    /// </summary>
+    private static bool IsMemberChange(Family local, Family incoming, string author)
     {
-        if (!Admitted(local) || !IsNonAdmin(local, author) || incoming.IsDeleted != local.IsDeleted || incoming.Name != local.Name
-            || incoming.RelayServer != local.RelayServer || incoming.RelayTopic != local.RelayTopic || incoming.KeyEpoch != local.KeyEpoch
+        if (!Admitted(local) || !IsNonAdmin(local, author) || incoming.IsDeleted != local.IsDeleted
+            || incoming.Name.Trim().Length is 0 or > 60
+            || incoming.RelayServer != local.RelayServer || !incoming.IsActiveMember(author)
+            || (incoming.KeyEpoch > local.KeyEpoch && incoming.RelayTopic == local.RelayTopic)
             || incoming.Members.Select(m => m.MemberId).Distinct(StringComparer.Ordinal).Count() != incoming.Members.Count
             || incoming.Members.Select(m => Convert.ToBase64String(m.SigningPublicKey)).Distinct(StringComparer.Ordinal).Count() != incoming.Members.Count)
         {
@@ -27,7 +32,7 @@ public sealed partial class FamilySync
         }
 
         return incoming.Members.All(m => local.Find(m.MemberId) is { } same
-            ? same.Role == m.Role && same.RemovedAt == m.RemovedAt && same.DisplayName == m.DisplayName
+            ? (same.Role == m.Role || incoming.IsOnlyAdmin(m.MemberId)) && (same.IsActive || same.RemovedAt == m.RemovedAt) && same.DisplayName == m.DisplayName
             : m is { Role: MemberRole.Member, IsActive: true, SigningPublicKey.Length: > 0, AgreementPublicKey.Length: > 0 });
     }
 
@@ -41,6 +46,32 @@ public sealed partial class FamilySync
         incoming.Members.AddRange(missing);
         return missing.Count > 0;
     }
+
+    /// <summary>A removal is final: put back the "removed" marks the other record doesn't know, and never leave a family without an admin.</summary>
+    private static bool KeepRemovals(Family local, Family incoming)
+    {
+        var restored = false;
+        foreach (var member in incoming.Members.Where(m => m.IsActive))
+        {
+            if (local.Find(member.MemberId) is { IsActive: false } known)
+            {
+                member.RemovedAt = known.RemovedAt;
+                restored = true;
+            }
+        }
+
+        if (restored && !incoming.ActiveMembers.Any(m => m.Role == MemberRole.Admin)
+            && incoming.ActiveMembers.OrderBy(m => m.MemberId, StringComparer.Ordinal).FirstOrDefault() is { } next)
+        {
+            next.Role = MemberRole.Admin; // two people each removed the other's last admin: the same choice on every phone
+        }
+
+        return restored;
+    }
+
+    /// <summary>The author removed every admin this phone knows and is admin now (C-039).</summary>
+    private static bool TookOver(Family local, Family incoming, string author) =>
+        Admitted(local) && IsNonAdmin(local, author) && incoming.IsAdmin(author) && AdminIds(local).All(id => !incoming.IsActiveMember(id));
 
     /// <summary>Before a non-admin signs a family record: keep the last admin-signed one beside it.</summary>
     private async Task KeepBaseAsync(Family family, CancellationToken ct)

@@ -137,13 +137,14 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
                 return ctx.Report();
             }
 
-            if (ctx.NeedsRotation && ctx.Family.IsAdmin(Me))
+            if (ctx.NeedsRotation && ctx.Family.IsActiveMember(Me))
             {
                 await Step(ctx, () => RotateAsync(ctx.Family, cancellationToken));
                 ctx.Family = await _families.GetAsync(familyId, cancellationToken) ?? ctx.Family;
                 ctx.Relay = _relays.For(ctx.Family.RelayServer);
             }
 
+            await Step(ctx, () => AnnounceAddedAsync(ctx, cancellationToken));
             await Step(ctx, () => BecomeAdminIfApprovedAsync(ctx, cancellationToken));
             if (Admitted(ctx.Family))
             {
@@ -155,9 +156,14 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
                 await Step(ctx, () => AnswerStateRequestsAsync(ctx, cancellationToken));
                 await Step(ctx, () => SendRequestedFilesAsync(ctx, cancellationToken));
                 await Step(ctx, () => RequestMissingFilesAsync(ctx, cancellationToken));
-                if (away || ctx.JustAdmitted)
+                if (away || ctx.JustAdmitted || ctx.AskForState || await HeardNothingAsync(ctx.Family, cancellationToken))
                 {
-                    await Step(ctx, () => PublishAsync(ctx, Kinds.StateRequest, new StateRequestBody(Ids.New()), cancellationToken));
+                    await Step(ctx, () => AskForStateAsync(ctx, cancellationToken));
+                }
+
+                if (ctx.SendState)
+                {
+                    await Step(ctx, async () => await PublishChangesAsync(ctx, await _store.ListChangesAsync(familyId, cancellationToken), null, cancellationToken));
                 }
 
                 await Step(ctx, () => FlushOutboxAsync(ctx, cancellationToken));
@@ -175,6 +181,36 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
         {
             _cycleGate.Release();
         }
+    }
+
+    private async Task AskForStateAsync(Cycle ctx, CancellationToken ct)
+    {
+        await PublishAsync(ctx, Kinds.StateRequest, new StateRequestBody(Ids.New()), ct);
+        await _settings.SetTimeAsync(Keys.LastAsked(ctx.Family.Id), _session.Now, ct);
+    }
+
+    /// <summary>
+    /// Every phone checks in several times a day. Silence from everyone means either they are all off or this phone
+    /// missed a key change and listens in the wrong place, so it asks (again and again, until someone answers).
+    /// </summary>
+    private async Task<bool> HeardNothingAsync(Family family, CancellationToken ct)
+    {
+        var others = family.ActiveMembers.Where(m => m.MemberId != Me).ToList();
+        if (others.Count == 0)
+        {
+            return false;
+        }
+
+        var last = await _settings.GetTimeAsync(Keys.LastAsked(family.Id), ct) ?? DateTimeOffset.MinValue;
+        foreach (var other in others)
+        {
+            if (await _settings.GetTimeAsync(Keys.Seen(family.Id, other.MemberId), ct) is { } seen && seen > last)
+            {
+                last = seen;
+            }
+        }
+
+        return _session.Now - last > _options.AwayThreshold;
     }
 
     /// <summary>Sends pending local changes now (after an edit), without a full cycle.</summary>
@@ -264,9 +300,10 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
             return;
         }
 
-        // Replay protection: every phone numbers its messages; an old number is a replay.
-        var seqKey = Keys.TheirSeq(ctx.Family.Id, envelope.From);
-        if (envelope.Seq <= await _settings.GetLongAsync(seqKey, ct))
+        // Replay protection: every phone numbers its messages; an old number (under the same key) is a replay.
+        var seqKey = Keys.TheirSeq(ctx.Family.Id, envelope.From, epoch.Value);
+        var seen = await _settings.GetAsync(seqKey, ct) is null ? Keys.TheirSeqBefore(ctx.Family.Id, envelope.From) : seqKey;
+        if (envelope.Seq <= await _settings.GetLongAsync(seen, ct))
         {
             return;
         }
@@ -293,7 +330,7 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
 
                 break;
             case Kinds.StateRequest when envelope.BodyAs<StateRequestBody>() is { } request:
-                ctx.PendingRequests.Add(request.RequestId);
+                ctx.PendingRequests[request.RequestId] = new StateAsked(envelope.From, epoch.Value, topic);
                 break;
             case Kinds.FileRequest when envelope.BodyAs<FileRequestBody>() is { } files:
                 ctx.FilesAsked.UnionWith(files.Files.Where(SafeId));
@@ -301,7 +338,7 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
             case Kinds.FileChunk when envelope.BodyAs<FileChunkBody>() is { } chunk:
                 await HandleChunkAsync(ctx, chunk, message.AttachmentUrl, epoch.Value, ct);
                 break;
-            case Kinds.Rekey when envelope.BodyAs<RekeyBody>() is { } rekey && (ctx.Family.IsAdmin(envelope.From) || await IsVotedAdminAsync(ctx.Family, envelope.From, ct)):
+            case Kinds.Rekey when envelope.BodyAs<RekeyBody>() is { } rekey:
                 await HandleRekeyAsync(ctx, topic, sender, rekey, ct);
                 break;
         }
@@ -309,15 +346,18 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
 
     private async Task AnswerStateRequestsAsync(Cycle ctx, CancellationToken ct)
     {
-        var open = ctx.PendingRequests.Except(ctx.AnsweredRequests).ToList();
-        if (open.Count == 0)
+        // Another phone may already have answered (we saw its reply in this batch); otherwise answer once for all.
+        var open = ctx.PendingRequests.Where(r => !ctx.AnsweredRequests.Contains(r.Key)).ToList();
+        foreach (var (id, asked) in open.Where(r => r.Value.Epoch < ctx.Family.KeyEpoch))
         {
-            return;
+            await SendCatchUpAsync(ctx, id, asked, ct); // it asks again on the new topic
         }
 
-        // Another phone may already have answered (we saw its reply in this batch); otherwise answer once for all.
-        var changes = await _store.ListChangesAsync(ctx.Family.Id, ct);
-        await PublishChangesAsync(ctx, changes, open[0], ct);
+        if (open.FirstOrDefault(r => r.Value.Epoch == ctx.Family.KeyEpoch) is { Key: { } request, Value: { } current })
+        {
+            await PublishChangesAsync(ctx, await _store.ListChangesAsync(ctx.Family.Id, ct), request, ct);
+            await SendCatchUpAsync(ctx, request, current, ct);
+        }
     }
 
     private async Task FlushOutboxAsync(Cycle ctx, CancellationToken ct)
@@ -546,6 +586,9 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
 
     internal static bool SafeId(string? id) => id is { Length: > 0 and <= 64 } && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
+    /// <summary>Who asked for the current state, and under which key and topic they still are.</summary>
+    private sealed record StateAsked(string From, int Epoch, string Topic);
+
     /// <summary>State of one sync cycle for one family.</summary>
     private sealed class Cycle(Family family, IRelay relay)
     {
@@ -553,7 +596,7 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
 
         public IRelay Relay { get; set; } = relay;
 
-        public HashSet<string> PendingRequests { get; } = [];
+        public Dictionary<string, StateAsked> PendingRequests { get; } = [];
 
         public HashSet<string> AnsweredRequests { get; } = [];
 
@@ -562,6 +605,12 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
         public bool JustAdmitted { get; set; }
 
         public bool NeedsRotation { get; set; }
+
+        /// <summary>Just moved to another key: ask for what was written there meanwhile.</summary>
+        public bool AskForState { get; set; }
+
+        /// <summary>What this phone sent under the key it gave up reached nobody: send it again.</summary>
+        public bool SendState { get; set; }
 
         public int Received { get; set; }
 

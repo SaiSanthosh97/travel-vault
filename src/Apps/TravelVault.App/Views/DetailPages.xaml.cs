@@ -119,6 +119,7 @@ public partial class ViewerPage : ContentPage
     {
         InitializeComponent();
         BindingContext = _viewModel = viewModel;
+        viewModel.PagesReady += pages => Zoom.Show(pages);
     }
 
     protected override async void OnAppearing()

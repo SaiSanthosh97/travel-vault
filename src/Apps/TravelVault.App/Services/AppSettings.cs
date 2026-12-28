@@ -44,6 +44,13 @@ public sealed class AppSettings
         set => P.Set("reminders.allFamily", value);
     }
 
+    /// <summary>Android 13+ shows nothing until the user allows it; asked once from Home, later from Settings.</summary>
+    public bool AskedForNotifications
+    {
+        get => P.Get("notifications.asked", false);
+        set => P.Set("notifications.asked", value);
+    }
+
     public DateTimeOffset? LastUpdateCheck
     {
         get => P.Get("update.lastCheck", 0L) is var ms and > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;

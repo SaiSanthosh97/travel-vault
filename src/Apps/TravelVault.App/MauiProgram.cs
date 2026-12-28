@@ -19,7 +19,8 @@ public static class MauiProgram
             {
                 fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
                 fonts.AddFont("OpenSans-Semibold.ttf", "OpenSansSemibold");
-            });
+            })
+            .ConfigureMauiHandlers(handlers => handlers.AddHandler<QrCamera, QrCameraHandler>());
 
 #if DEBUG
         builder.Logging.AddDebug();
@@ -87,6 +88,8 @@ public static class MauiProgram
                     await reminders.ReplanAsync();
                 }
             });
+
+        TravelReminders.AddFamilyChannel(AppResources.Added_Channel, AppResources.Added_ChannelDescription);
 
         var scheduler = app.Services.GetRequiredService<SyncScheduler>();
         scheduler.Start();

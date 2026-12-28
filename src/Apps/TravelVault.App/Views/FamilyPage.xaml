@@ -18,7 +18,7 @@
                             <Label Text="{Binding Status}" Style="{StaticResource Subtle}" />
                             <HorizontalStackLayout Spacing="8">
                                 <Button Text="{x:Static s:AppResources.Family_SyncNow}" Command="{Binding SyncNowCommand}" Style="{StaticResource LinkButton}" />
-                                <Button Text="{x:Static s:AppResources.Family_Rename}" Command="{Binding RenameCommand}" Style="{StaticResource LinkButton}" IsVisible="{Binding IsAdmin}" />
+                                <Button Text="{x:Static s:AppResources.Family_Rename}" Command="{Binding RenameCommand}" Style="{StaticResource LinkButton}" IsVisible="{Binding CanInvite}" />
                             </HorizontalStackLayout>
                         </VerticalStackLayout>
                     </Border>
@@ -59,10 +59,6 @@
                         </BindableLayout.ItemTemplate>
                     </VerticalStackLayout>
 
-                    <Border Style="{StaticResource Card}" Padding="14" Stroke="{StaticResource Warning}" IsVisible="{Binding IsOnlyAdmin}">
-                        <Label Text="{x:Static s:AppResources.Family_OnlyAdmin}" />
-                    </Border>
-
                     <!-- Invite -->
                     <VerticalStackLayout IsVisible="{Binding CanInvite}" Spacing="8">
                         <Label Text="{x:Static s:AppResources.Family_InviteTitle}" Style="{StaticResource SectionLabel}" />
@@ -90,7 +86,7 @@
                                             <Label Text="{Binding Detail}" Style="{StaticResource Subtle}" />
                                         </VerticalStackLayout>
                                         <HorizontalStackLayout Grid.Column="1" IsVisible="{Binding CanRemove}">
-                                            <Button Text="{x:Static s:AppResources.Family_MakeAdminShort}" Style="{StaticResource LinkButton}"
+                                            <Button Text="{x:Static s:AppResources.Family_MakeAdminShort}" Style="{StaticResource LinkButton}" IsVisible="{Binding CanMakeAdmin}"
                                                     Command="{Binding MakeAdminCommand, Source={RelativeSource AncestorType={x:Type vm:FamilyViewModel}}, x:DataType=vm:FamilyViewModel}" CommandParameter="{Binding .}" />
                                             <Button Text="{x:Static s:AppResources.Family_Remove}" Style="{StaticResource LinkButton}" TextColor="{StaticResource Danger}"
                                                     Command="{Binding RemoveCommand, Source={RelativeSource AncestorType={x:Type vm:FamilyViewModel}}, x:DataType=vm:FamilyViewModel}" CommandParameter="{Binding .}" />
@@ -101,7 +97,6 @@
                         </BindableLayout.ItemTemplate>
                     </VerticalStackLayout>
 
-                    <Button Text="{x:Static s:AppResources.Family_AdminLost}" Command="{Binding AskToBeAdminCommand}" Style="{StaticResource OutlineButton}" IsVisible="{Binding CanAskToBeAdmin}" />
                     <Button Text="{x:Static s:AppResources.Family_Travelers}" Command="{Binding TravelersCommand}" Style="{StaticResource OutlineButton}" />
                     <Label Text="{x:Static s:AppResources.Family_Privacy}" Style="{StaticResource Subtle}" />
                 </VerticalStackLayout>

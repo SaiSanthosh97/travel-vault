@@ -1,6 +1,8 @@
 # 2. User Journeys
 
 > **Changed by C-020 (2026-11-17):** backup, restore and the recovery code were removed at the user's request. A new phone gets its data back by rejoining the family. Anything below about backups or the recovery code no longer applies.
+>
+> **Update (C-036, 2026-12-28, v0.1.5):** backup and restore are back, unlocked by a password the user chooses. There is still no recovery code. See [CHANGES](CHANGES.md).
 
 Each journey lists the steps and what the app does behind the scenes. "Organizer", "Traveler" and similar names refer to the personas in [01-PRD](01-PRD.md#13-personas).
 
@@ -59,7 +61,7 @@ Open a document → **View** (in-app viewer of the encrypted copy; if it's missi
 - **Solo, or the whole family lost their phones:** install → *Restore from backup* → pick the backup file (from Drive/WhatsApp/PC) → enter the recovery code → the vault is restored.
 
 ## J13 Remove a member
-Admin → Members → *Remove* → confirm → the remaining phones get a new family key and topic (sealed to each remaining device) → the removed phone shows "You were removed from Sharma Family" and stops syncing. Data already on that phone cannot be taken back; the UI says so honestly.
+Any member → Members → *Remove* → confirm → the remaining phones get a new family key and topic (sealed to each remaining device) → the removed phone shows "You were removed from Sharma Family" and stops syncing. Data already on that phone cannot be taken back; the UI says so honestly.
 
 ## J14 Missed sync while away (12-hour relay window)
 Grandpa's phone is off for 2 days → on return it notices its last sync was more than 11 h ago → sends a *state request* → any online family phone republishes the current state + file manifests → missing files are requested and received in chunks → the home screen shows "Up to date".

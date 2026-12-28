@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 	<!-- Security (D52): no Android cloud backup and no device-to-device copy of app data. The only backup is the
-	     user's own encrypted export, unlocked by the recovery code. HTTPS only. -->
+	     user's own encrypted export, unlocked by their backup password. HTTPS only. -->
 	<application
 		android:allowBackup="false"
 		android:fullBackupContent="false"
@@ -17,7 +17,9 @@
 
 	<!-- Travel reminders, on the minute when the user allows "Alarms & reminders". -->
 	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-	<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+	<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+	<!-- Android 13+: travel reminders ring on the minute without a trip to the settings -->
+	<uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 	<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
 	<!-- App lock with fingerprint/face or the phone's own PIN. -->
