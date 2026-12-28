@@ -257,6 +257,8 @@ The user: "we are complicating too much". Answers to the questions asked: pre-fi
 | D64 | No orange | Because every value is confirmed before saving, nothing is shown in orange and there is no "check the orange values" message anywhere. (C-030; replaces FR-D6 and D61) |
 | D65 | Grouping into trips | After saving a journey the app asks **"Is there a return or onward journey?"**: add the next ticket now (it joins the same trip), add this one to an existing trip, or no. A new trip is named **"Trip to <destination>"** by default and can be renamed. A trip shows its journeys in order (Onward / Return, or Journey 1, 2, 3…); tapping one opens its ticket; "Add a ticket to this trip" is on the trip screen. (C-031) |
 | D66 | Home | Home shows **flash cards, one per upcoming or ongoing trip** (a single ticket not in a trip is its own card), soonest first, swiped sideways. Each card: trip name, dates, number of journeys, the next journey (route, date and time, seat). Tapping opens the trip (or the ticket). (C-032) |
+| D67 | Lost admin | If the only admin's phone or app is gone, the members left can choose a new admin: more than half of the members an admin had accepted must agree, never fewer than two. With only one such member left, they start a new family. An only admin is advised to add a second. (C-034) |
+| D68 | Who can invite | Every member can invite, in person or by message. Only admins remove people, rename the family and choose admins. (C-035) |
 
 ## Round 13 — Daily use feedback (2026-11-18)
 

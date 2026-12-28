@@ -29,7 +29,7 @@ Family
  │               AgreementPublicKey, JoinedAt, RemovedAt?, LastSeenAt
  └─ Invites[]  : InviteId, Kind(InPerson|Remote), ExpiresAt, UsedBy?, Status
 ```
-Invariants: at least one admin; only admins invite or remove; a removed member can't be re-added with the same device keys; removal ⇒ new KeyEpoch.
+Invariants: at least one admin; every member can invite, only admins remove (C-035); a removed member can't be re-added with the same device keys; removal ⇒ new KeyEpoch.
 
 ### Traveler (Core.Travelers)
 `TravelerId, FamilyId, DisplayName, Aliases[] (PersonName), LinkedMemberId?, DateOfBirth? (optional)`

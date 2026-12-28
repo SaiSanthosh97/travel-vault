@@ -105,6 +105,9 @@ internal static class Keys
 
     public static string PendingJoins(string familyId) => $"family.{familyId}.pendingJoins";
 
+    /// <summary>Member ids in the last family record an admin wrote.</summary>
+    public static string AdminAccepted(string familyId) => $"family.{familyId}.adminAccepted";
+
     public const string OutgoingJoins = "joins.outgoing";
 
     public static string FileRequested(string fileId) => $"file.req.{fileId}";

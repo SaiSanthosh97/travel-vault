@@ -164,6 +164,209 @@ public sealed class FamilySyncTests : IDisposable
         Assert.Null(await dad.DocumentService.GetAsync(secret.Id));
     }
 
+    private async Task<(Phone Mom, Phone Dad, Phone Grandpa, Family Family)> FamilyOfThreeAsync()
+    {
+        var (mom, dad, family) = await FamilyOfTwoAsync();
+        var grandpa = NewPhone("Grandpa");
+        await grandpa.Sync.JoinInPersonAsync(await mom.Sync.CreateInPersonInviteAsync(family.Id));
+        await Rounds(grandpa, mom, dad, grandpa);
+        return (mom, dad, grandpa, family);
+    }
+
+    [Fact]
+    public async Task When_the_only_admin_is_lost_the_others_choose_a_new_one_who_can_invite_them_back()
+    {
+        var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+        var ticket = await mom.ImportAsync(family.Id, "hotel-booking.txt");
+        await Rounds(mom, dad, grandpa);
+        _clock.Advance(TimeSpan.FromDays(3)); // Mom's app is gone: she never syncs again
+
+        await dad.Sync.RequestAdminAsync(family.Id);
+        await Rounds(dad, grandpa);
+        Assert.False((await dad.Families.GetAsync(family.Id))!.IsAdmin(dad.Id)); // asking alone isn't enough
+        var request = Assert.Single(await grandpa.Sync.AdminRequestsAsync(family.Id));
+        Assert.Equal((dad.Id, 1, 2, false), (request.CandidateId, request.Approvals, request.Needed, request.ApprovedByMe));
+
+        await grandpa.Sync.ApproveAdminAsync(family.Id, dad.Id);
+        await Rounds(dad, grandpa);
+        Assert.True((await dad.Families.GetAsync(family.Id))!.IsAdmin(dad.Id));
+        Assert.True((await grandpa.Families.GetAsync(family.Id))!.IsAdmin(dad.Id));
+        Assert.Empty(await grandpa.Sync.AdminRequestsAsync(family.Id));
+
+        // Mom reinstalled: a new identity, invited back, made admin; the lost one is removed.
+        var newMom = NewPhone("Mom");
+        await newMom.Sync.JoinInPersonAsync(await dad.Sync.CreateInPersonInviteAsync(family.Id));
+        await Rounds(newMom, dad, grandpa);
+        var dads = (await dad.Families.GetAsync(family.Id))!;
+        dads.SetRole(newMom.Id, MemberRole.Admin, dad.Id);
+        dad.Session.Stamp(dads);
+        await dad.Families.SaveAsync(dads);
+        await dad.Events.PublishAsync(new VaultChange(family.Id, RecordType.Family, family.Id));
+        await Rounds(dad, newMom, grandpa);
+        await dad.Sync.RemoveMemberAsync(family.Id, mom.Id);
+        await Rounds(dad, newMom, grandpa);
+
+        Assert.True((await newMom.Families.GetAsync(family.Id))!.IsAdmin(newMom.Id));
+        Assert.False((await grandpa.Families.GetAsync(family.Id))!.IsActiveMember(mom.Id));
+        Assert.NotNull(await newMom.DocumentService.GetAsync(ticket.Id));
+        Assert.Equal(FileAvailability.Present, (await newMom.DocumentService.OpenFileAsync(ticket.Id)).Availability);
+        Assert.NotNull(await newMom.Sync.CreateRemoteInviteAsync(family.Id));
+        Assert.Empty(dad.Failures.Concat(grandpa.Failures).Concat(newMom.Failures));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_member_can_invite_without_any_admin_around(bool inPerson)
+    {
+        var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+        var ticket = await mom.ImportAsync(family.Id, "hotel-booking.txt");
+        await Rounds(mom, dad, grandpa);
+        _clock.Advance(TimeSpan.FromDays(3)); // Mom's app is gone
+
+        var newMom = NewPhone("Mom");
+        if (inPerson)
+        {
+            await newMom.Sync.JoinInPersonAsync(await dad.Sync.CreateInPersonInviteAsync(family.Id));
+        }
+        else
+        {
+            var invite = await dad.Sync.CreateRemoteInviteAsync(family.Id);
+            var code = await newMom.Sync.RequestRemoteJoinAsync(invite);
+            await dad.SyncAsync();
+            var pending = Assert.Single(await dad.Sync.PendingJoinsAsync(family.Id));
+            Assert.Equal(code, pending.SafetyCode);
+            await dad.Sync.ApproveJoinAsync(family.Id, pending.Member.MemberId);
+        }
+
+        await Rounds(newMom, dad, grandpa);
+        Assert.NotNull(await newMom.DocumentService.GetAsync(ticket.Id));
+        Assert.True((await grandpa.Families.GetAsync(family.Id))!.IsActiveMember(newMom.Id));
+
+        // Her tickets reach everyone, and she can't vote herself in.
+        var hers = await newMom.ImportAsync(family.Id, "bus-ticket.txt");
+        await Rounds(newMom, dad, grandpa);
+        Assert.NotNull(await grandpa.DocumentService.GetAsync(hers.Id));
+        Assert.Null(await newMom.Sync.VotesNeededAsync(family.Id));
+
+        // The two members left choose an admin, who makes her admin again and removes the lost phone.
+        await dad.Sync.RequestAdminAsync(family.Id);
+        await Rounds(dad, grandpa, newMom);
+        await grandpa.Sync.ApproveAdminAsync(family.Id, dad.Id);
+        await Rounds(grandpa, dad, newMom);
+        Assert.All(new[] { dad, grandpa, newMom }, p => Assert.True(p.Families.GetAsync(family.Id).Result!.IsAdmin(dad.Id), p.Name));
+        await dad.Sync.RemoveMemberAsync(family.Id, mom.Id);
+        await Rounds(dad, grandpa, newMom);
+        Assert.Equal(2, (await newMom.Families.GetAsync(family.Id))!.KeyEpoch);
+        Assert.Empty(dad.Failures.Concat(grandpa.Failures).Concat(newMom.Failures));
+    }
+
+    [Fact]
+    public async Task Two_members_inviting_at_the_same_moment_keep_both_people()
+    {
+        var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+        var aunt = NewPhone("Aunt");
+        var uncle = NewPhone("Uncle");
+        await aunt.Sync.JoinInPersonAsync(await dad.Sync.CreateInPersonInviteAsync(family.Id));
+        await uncle.Sync.JoinInPersonAsync(await grandpa.Sync.CreateInPersonInviteAsync(family.Id));
+
+        // Both fetch before either has published the new list.
+        await Task.WhenAll(dad.SyncAsync(), grandpa.SyncAsync());
+        await Rounds(mom, dad, grandpa, aunt, uncle);
+        await Rounds(mom, dad, grandpa, aunt, uncle);
+
+        foreach (var phone in new[] { mom, dad, grandpa, aunt, uncle })
+        {
+            Assert.Equal(5, (await phone.Families.GetAsync(family.Id))!.ActiveMembers.Count());
+        }
+    }
+
+    [Fact]
+    public async Task A_phone_that_missed_the_admins_last_change_still_accepts_a_members_invite()
+    {
+        var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+        var renamed = (await mom.Families.GetAsync(family.Id))!;
+        renamed.Rename("Sharmas", mom.Id);
+        mom.Session.Stamp(renamed);
+        await mom.Families.SaveAsync(renamed);
+        await mom.Events.PublishAsync(new VaultChange(family.Id, RecordType.Family, family.Id));
+        await Rounds(mom, dad);
+        _clock.Advance(TimeSpan.FromDays(2)); // Grandpa's phone was off; Mom's is gone
+
+        var aunt = NewPhone("Aunt");
+        await aunt.Sync.JoinInPersonAsync(await dad.Sync.CreateInPersonInviteAsync(family.Id));
+        await Rounds(aunt, dad, grandpa);
+
+        var grandpas = (await grandpa.Families.GetAsync(family.Id))!;
+        Assert.Equal("Sharmas", grandpas.Name);
+        Assert.True(grandpas.IsActiveMember(aunt.Id));
+    }
+
+    [Fact]
+    public async Task Inviting_a_second_phone_does_not_win_the_vote()
+    {
+        var (mom, dad, family) = await FamilyOfTwoAsync();
+        var tablet = NewPhone("Tablet");
+        await tablet.Sync.JoinInPersonAsync(await dad.Sync.CreateInPersonInviteAsync(family.Id));
+        await Rounds(tablet, dad, mom);
+
+        Assert.Null(await dad.Sync.VotesNeededAsync(family.Id));
+        await Assert.ThrowsAsync<FamilyRuleException>(() => dad.Sync.RequestAdminAsync(family.Id));
+        await Assert.ThrowsAsync<FamilyRuleException>(() => tablet.Sync.RequestAdminAsync(family.Id));
+    }
+
+    [Fact]
+    public async Task One_member_cannot_make_themselves_admin()
+    {
+        var (mom, dad, family) = await FamilyOfTwoAsync();
+        await Assert.ThrowsAsync<FamilyRuleException>(() => dad.Sync.RequestAdminAsync(family.Id));
+
+        // A modified app that simply claims it: refused by everyone else.
+        var forged = (await dad.Families.GetAsync(family.Id))!;
+        forged.Find(dad.Id)!.Role = MemberRole.Admin;
+        dad.Session.Stamp(forged);
+        await dad.Families.SaveAsync(forged);
+        await dad.Events.PublishAsync(new VaultChange(family.Id, RecordType.Family, family.Id));
+        await Rounds(dad, mom);
+        Assert.False((await mom.Families.GetAsync(family.Id))!.IsAdmin(dad.Id));
+    }
+
+    [Fact]
+    public async Task Votes_do_not_count_after_the_admins_or_the_key_changed()
+    {
+        var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+        await dad.Sync.RequestAdminAsync(family.Id);
+        await Rounds(dad, grandpa, mom);
+        Assert.Contains(mom.Notices, n => n.StartsWith("Dad asks to become admin", StringComparison.Ordinal));
+
+        var aunt = NewPhone("Aunt");
+        await aunt.Sync.JoinInPersonAsync(await mom.Sync.CreateInPersonInviteAsync(family.Id));
+        await Rounds(aunt, mom, dad, grandpa);
+        await mom.Sync.RemoveMemberAsync(family.Id, aunt.Id); // new key epoch
+        await Rounds(mom, dad, grandpa);
+
+        Assert.Empty(await grandpa.Sync.AdminRequestsAsync(family.Id));
+        await Assert.ThrowsAsync<FamilyRuleException>(() => grandpa.Sync.ApproveAdminAsync(family.Id, dad.Id));
+    }
+
+    [Fact]
+    public async Task A_phone_that_was_away_during_the_vote_accepts_the_new_admin()
+    {
+        var (mom, dad, grandpa, family) = await FamilyOfThreeAsync();
+        var aunt = NewPhone("Aunt");
+        await aunt.Sync.JoinInPersonAsync(await mom.Sync.CreateInPersonInviteAsync(family.Id));
+        await Rounds(aunt, mom, dad, grandpa);
+
+        await dad.Sync.RequestAdminAsync(family.Id);
+        await Rounds(dad, grandpa);
+        await grandpa.Sync.ApproveAdminAsync(family.Id, dad.Id);
+        await Rounds(dad, grandpa);
+        _clock.Advance(TimeSpan.FromDays(2)); // the relay has forgotten the votes
+        await Rounds(aunt, dad, grandpa);
+
+        Assert.True((await aunt.Families.GetAsync(family.Id))!.IsAdmin(dad.Id));
+    }
+
     [Fact]
     public async Task A_phone_away_longer_than_the_relay_keeps_messages_catches_up_from_family()
     {

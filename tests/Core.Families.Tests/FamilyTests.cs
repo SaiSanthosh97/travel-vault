@@ -40,12 +40,14 @@ public class FamilyTests
         Assert.Throws<FamilyRuleException>(() => Family.Create(name, NewMember("a", "A"), Now));
 
     [Fact]
-    public void Only_admins_add_members_and_new_members_are_not_admins()
+    public void Members_add_members_and_new_members_are_not_admins()
     {
         var family = NewFamily();
         Assert.True(family.AddMember(NewMember("dad", "Dad"), approvedBy: "mom"));
         Assert.False(family.IsAdmin("dad"));
-        Assert.Throws<FamilyRuleException>(() => family.AddMember(NewMember("kid", "Kid"), approvedBy: "dad"));
+        Assert.True(family.AddMember(NewMember("kid", "Kid"), approvedBy: "dad"));
+        Assert.False(family.IsAdmin("kid"));
+        Assert.Throws<FamilyRuleException>(() => family.AddMember(NewMember("x", "X"), approvedBy: "stranger"));
     }
 
     [Fact]

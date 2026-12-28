@@ -112,6 +112,10 @@ Rejection is a signed "no". A forged request (wrong secret) never even appears f
 
 **Leave:** the member publishes their own removal, then wipes the family's data and keys from their phone. The **lead admin** (lowest member id among active admins, so two admins never rotate at once) sees it and rotates automatically.
 
+**Replace a lost admin (C-034):** members sign a `vote` change naming the candidate, the current admins and the key epoch. Each phone counts the votes itself against the members' pinned keys. When the candidate voted too and more than half of the members an admin had accepted agree (minimum two), the candidate's phone makes itself admin, and the others accept its family records and `rekey`. A vote stops counting as soon as the admins or the epoch change, so it can't be reused. Votes are sent before other changes and stay in the change log, so a phone that was away can check them too. Trade-off: a majority of members can add an admin even if the old one is still active; the old admin's phone shows a notice.
+
+**Invites by members (C-035):** any admitted member can run both invite protocols above ("admin" there means the member who invites). A family record signed by a non-admin is accepted only if it does nothing but add ordinary members. The last admin-signed record is sent along as a `base` change, so a phone that missed it can still check. If two members invite at the same moment, a phone that sees both puts the missing member back and publishes the merged record. Limits: phones older than 0.1.4 refuse such records; if an admin rotates the key before their phone has seen a member's new invitee, that person must be removed and invited again.
+
 ### 8. Privacy details
 - **Private documents** are never published. If a document was shared and then made private, a **content-free tombstone** (id and version only) is sent, so other phones delete their copy (C-011, tested).
 - The relay sees: topic name, timing, sizes (bucketed), IP addresses. It doesn't see content, names or which document changed.

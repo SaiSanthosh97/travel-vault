@@ -43,8 +43,28 @@
                         </BindableLayout.ItemTemplate>
                     </VerticalStackLayout>
 
+                    <!-- Members choosing a new admin after the only one was lost -->
+                    <VerticalStackLayout BindableLayout.ItemsSource="{Binding AdminRequests}" Spacing="8">
+                        <BindableLayout.ItemTemplate>
+                            <DataTemplate x:DataType="vm:AdminRequestRow">
+                                <Border Style="{StaticResource Card}" Padding="14" Stroke="{StaticResource Warning}">
+                                    <VerticalStackLayout Spacing="6">
+                                        <Label Text="{Binding Name, StringFormat={x:Static s:AppResources.Family_AdminRequest}}" FontFamily="OpenSansSemibold" />
+                                        <Label Text="{Binding Detail}" Style="{StaticResource Subtle}" />
+                                        <Button Text="{x:Static s:AppResources.Family_AdminAgree}" IsVisible="{Binding CanAgree}"
+                                                Command="{Binding AgreeAdminCommand, Source={RelativeSource AncestorType={x:Type vm:FamilyViewModel}}, x:DataType=vm:FamilyViewModel}" CommandParameter="{Binding .}" />
+                                    </VerticalStackLayout>
+                                </Border>
+                            </DataTemplate>
+                        </BindableLayout.ItemTemplate>
+                    </VerticalStackLayout>
+
+                    <Border Style="{StaticResource Card}" Padding="14" Stroke="{StaticResource Warning}" IsVisible="{Binding IsOnlyAdmin}">
+                        <Label Text="{x:Static s:AppResources.Family_OnlyAdmin}" />
+                    </Border>
+
                     <!-- Invite -->
-                    <VerticalStackLayout IsVisible="{Binding IsAdmin}" Spacing="8">
+                    <VerticalStackLayout IsVisible="{Binding CanInvite}" Spacing="8">
                         <Label Text="{x:Static s:AppResources.Family_InviteTitle}" Style="{StaticResource SectionLabel}" />
                         <Label Text="{x:Static s:AppResources.Family_InviteHelp}" Style="{StaticResource Subtle}" />
                         <Button Text="{x:Static s:AppResources.Family_InviteQr}" Command="{Binding InviteInPersonCommand}" />
@@ -81,6 +101,7 @@
                         </BindableLayout.ItemTemplate>
                     </VerticalStackLayout>
 
+                    <Button Text="{x:Static s:AppResources.Family_AdminLost}" Command="{Binding AskToBeAdminCommand}" Style="{StaticResource OutlineButton}" IsVisible="{Binding CanAskToBeAdmin}" />
                     <Button Text="{x:Static s:AppResources.Family_Travelers}" Command="{Binding TravelersCommand}" Style="{StaticResource OutlineButton}" />
                     <Label Text="{x:Static s:AppResources.Family_Privacy}" Style="{StaticResource Subtle}" />
                 </VerticalStackLayout>

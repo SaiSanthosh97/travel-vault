@@ -39,8 +39,8 @@ IDs are referenced by the MVP scope and by tests.
 
 ### Family workspace (FR-F)
 - **FR-F1** Create a family. A user can be in several families and switches between them (D8).
-- **FR-F2** Invite members by **QR code (in person)** or **invite text (remote)**. Remote invites need admin approval + a safety code check (see [07-Security-Model](07-Security-Model.md)).
-- **FR-F3** Roles: **Admin** (invite, remove, rename family) and **Member**. The creator is an admin; an admin can promote others.
+- **FR-F2** Invite members by **QR code (in person)** or **invite text (remote)**. Every member can invite (C-035). Remote invites need the inviting member's approval + a safety code check (see [07-Security-Model](07-Security-Model.md)).
+- **FR-F3** Roles: **Admin** (remove, rename family) and **Member**. The creator is an admin; an admin can promote others.
 - **FR-F4** Remove a member → the family key and relay topic rotate, and the removed phone stops receiving data.
 - **FR-F5** Members list shows "last seen" (from sync check-ins), as in Use It Before.
 

@@ -17,9 +17,9 @@
 		<ApplicationId>io.github.saisanthosh97.travelvault</ApplicationId>
 
 		<!-- ApplicationDisplayVersion must match the GitHub release tag (v0.1.0) for update checks.
-		     ApplicationVersion must go up by one with every release. -->
-		<ApplicationDisplayVersion>0.1.3</ApplicationDisplayVersion>
-		<ApplicationVersion>4</ApplicationVersion>
+		     ApplicationVersion must go up with every release (5 was a test build that was never released). -->
+		<ApplicationDisplayVersion>0.1.4</ApplicationDisplayVersion>
+		<ApplicationVersion>6</ApplicationVersion>
 
 		<SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
 		<!-- Phones are ARM64; -p:EmulatorBuild=true builds the Release app for the x86-64 emulator. -->

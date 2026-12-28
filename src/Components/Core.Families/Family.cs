@@ -36,7 +36,7 @@ public sealed class Member
 }
 
 /// <summary>
-/// A shared vault. Invariants: at least one active admin; only admins change membership; a removed member stays
+/// A shared vault. Invariants: at least one active admin; every member can invite, only admins remove people or change roles; a removed member stays
 /// removed (its keys are never accepted again); removing a member moves the family to a new key epoch and topic.
 /// The family key itself is not part of the aggregate — it lives encrypted in the key store.
 /// </summary>
@@ -100,10 +100,14 @@ public sealed class Family : IVersioned
 
     public bool IsActiveMember(string memberId) => Find(memberId) is { IsActive: true };
 
-    /// <summary>Adds a joining device. Returns false if it is already a member.</summary>
+    /// <summary>Adds a joining device; any active member may (C-035). Returns false if it is already a member.</summary>
     public bool AddMember(Member member, string approvedBy)
     {
-        RequireAdmin(approvedBy);
+        if (!IsActiveMember(approvedBy))
+        {
+            throw new FamilyRuleException("Only a family member can do this.");
+        }
+
         var existing = Find(member.MemberId);
         if (existing is { IsActive: false })
         {

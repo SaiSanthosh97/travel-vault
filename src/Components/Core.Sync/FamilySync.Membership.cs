@@ -42,7 +42,7 @@ public sealed partial class FamilySync
 
     public async Task<InPersonInvite> CreateInPersonInviteAsync(string familyId, CancellationToken cancellationToken = default)
     {
-        var family = await RequireAdminFamilyAsync(familyId, cancellationToken);
+        var family = await RequireMemberFamilyAsync(familyId, cancellationToken);
         var invite = new InPersonInvite(
             Ids.New(), InviteCodec.NewJoinSecret(), family.Id, family.Name, family.RelayServer, family.RelayTopic, family.KeyEpoch,
             await CurrentKeyAsync(family, cancellationToken), Me, _session.DeviceKeys.Public.Signing, _session.Now + InviteCodec.InPersonLifetime);
@@ -87,7 +87,7 @@ public sealed partial class FamilySync
 
     private async Task HandleJoinAsync(Cycle ctx, Envelope envelope, byte[] box, byte[] signature, CancellationToken ct)
     {
-        if (envelope.BodyAs<JoinBody>() is not { } body || body.Member.MemberId != envelope.From || !ctx.Family.IsAdmin(Me))
+        if (envelope.BodyAs<JoinBody>() is not { } body || body.Member.MemberId != envelope.From || !Admitted(ctx.Family) || !ctx.Family.IsActiveMember(Me))
         {
             return;
         }
@@ -113,7 +113,7 @@ public sealed partial class FamilySync
 
     public async Task<RemoteInvite> CreateRemoteInviteAsync(string familyId, TimeSpan? lifetime = null, CancellationToken cancellationToken = default)
     {
-        var family = await RequireAdminFamilyAsync(familyId, cancellationToken);
+        var family = await RequireMemberFamilyAsync(familyId, cancellationToken);
         var invite = new RemoteInvite(
             Ids.New(), family.Id, family.Name, family.RelayServer, Family.NewTopic(), InviteCodec.NewJoinSecret(),
             Me, _session.DeviceKeys.Public.Signing, _session.DeviceKeys.Public.Agreement, _session.Now + (lifetime ?? InviteCodec.RemoteDefaultLifetime));
@@ -139,7 +139,7 @@ public sealed partial class FamilySync
         return SafetyCode.Compute(new DevicePublicKeys(invite.AdminSigningKey, invite.AdminAgreementKey), _session.DeviceKeys.Public, invite.JoinSecret);
     }
 
-    /// <summary>Admin side: reads join requests sent to this family's open remote invites.</summary>
+    /// <summary>Inviting side: reads join requests sent to this family's open remote invites.</summary>
     private async Task CheckRemoteJoinRequestsAsync(Family family, CancellationToken ct)
     {
         var invites = (await StoredInvitesAsync(family.Id, ct)).Where(i => i.Remote && !i.Used && i.ExpiresAt > _session.Now && i.JoinTopic is not null).ToList();
@@ -188,10 +188,10 @@ public sealed partial class FamilySync
     public async Task<List<PendingJoin>> PendingJoinsAsync(string familyId, CancellationToken cancellationToken = default) =>
         await _settings.GetJsonAsync<List<PendingJoin>>(Keys.PendingJoins(familyId), cancellationToken) ?? [];
 
-    /// <summary>Admin approves after comparing the safety code: the member is added and receives the family key.</summary>
+    /// <summary>The member who invited approves after comparing the safety code: the member is added and receives the family key.</summary>
     public async Task ApproveJoinAsync(string familyId, string memberId, CancellationToken cancellationToken = default)
     {
-        var family = await RequireAdminFamilyAsync(familyId, cancellationToken);
+        var family = await RequireMemberFamilyAsync(familyId, cancellationToken);
         var pending = await PendingJoinsAsync(familyId, cancellationToken);
         var join = pending.FirstOrDefault(p => p.Member.MemberId == memberId) ?? throw new InvalidOperationException("No such join request.");
         var invite = (await StoredInvitesAsync(familyId, cancellationToken)).FirstOrDefault(i => i.InviteId == join.InviteId && !i.Used)
@@ -212,7 +212,7 @@ public sealed partial class FamilySync
 
     public async Task RejectJoinAsync(string familyId, string memberId, CancellationToken cancellationToken = default)
     {
-        var family = await RequireAdminFamilyAsync(familyId, cancellationToken);
+        var family = await RequireMemberFamilyAsync(familyId, cancellationToken);
         var pending = await PendingJoinsAsync(familyId, cancellationToken);
         if (pending.FirstOrDefault(p => p.Member.MemberId == memberId) is not { } join)
         {
@@ -441,6 +441,14 @@ public sealed partial class FamilySync
         await _families.SaveAsync(family, ct);
         await _events.PublishAsync(new VaultChange(family.Id, RecordType.Family, family.Id), ct); // signs + queues the family record
         Tell(family.Id, $"{card.DisplayName} joined {family.Name}");
+    }
+
+    private async Task<Family> RequireMemberFamilyAsync(string familyId, CancellationToken ct)
+    {
+        var family = await _families.GetAsync(familyId, ct) ?? throw new InvalidOperationException("Not a member of this family.");
+        return Admitted(family) && family.IsActiveMember(Me) && !await IsRemovedAsync(familyId, ct)
+            ? family
+            : throw new FamilyRuleException("Only a family member can do this.");
     }
 
     private async Task<Family> RequireAdminFamilyAsync(string familyId, CancellationToken ct)

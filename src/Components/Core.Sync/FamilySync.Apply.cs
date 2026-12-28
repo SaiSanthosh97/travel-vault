@@ -44,6 +44,8 @@ public sealed partial class FamilySync
             TravelerType => await ApplyTravelerAsync(ctx, change, ct),
             TripType => await ApplyTripAsync(ctx, change, ct),
             FamilyType => await ApplyFamilyAsync(ctx, change, ct),
+            VoteType => AcceptVote(ctx, change),
+            BaseType => await ApplyBaseAsync(ctx, change, ct),
             _ => false,
         };
 
@@ -124,8 +126,8 @@ public sealed partial class FamilySync
     }
 
     /// <summary>
-    /// Membership changes have the strictest rules: written by an active admin — or a member leaving (only their own
-    /// "removed" mark changes); existing members' keys can never change (key pinning: a forged "same member, new key"
+    /// Membership changes have the strictest rules: written by an active admin (or a member the others voted in, see FamilySync.Recovery) — or a member leaving (only their own
+    /// "removed" mark changes) or inviting (only adds ordinary members, see FamilySync.Invites); existing members' keys can never change (key pinning: a forged "same member, new key"
     /// is refused); a new key epoch is only accepted once this phone holds that epoch's key (delivered by rekey).
     /// </summary>
     private async Task<bool> ApplyFamilyAsync(Cycle ctx, SignedChange change, CancellationToken ct)
@@ -137,8 +139,9 @@ public sealed partial class FamilySync
             return false;
         }
 
-        var byAdmin = local.IsAdmin(change.Author);
-        if (!byAdmin && !IsSelfLeave(local, incoming, change.Author))
+        var byAdmin = local.IsAdmin(change.Author) || await IsVotedAdminAsync(local, change.Author, ct);
+        var merged = Admitted(local) && MergeMissingMembers(local, incoming);
+        if (!byAdmin && !IsSelfLeave(local, incoming, change.Author) && !IsMemberInvite(local, incoming, change.Author))
         {
             return false;
         }
@@ -159,6 +162,11 @@ public sealed partial class FamilySync
         }
 
         var wasAdmitted = Admitted(local);
+        if (byAdmin && wasAdmitted)
+        {
+            await SetAcceptedAsync(FromJson<Family>(change.Payload)!, ct); // as the admin wrote it, without merged members
+        }
+
         await _families.SaveAsync(incoming, ct);
         ctx.Family = incoming;
         ctx.Relay = _relays.For(incoming.RelayServer);
@@ -185,6 +193,14 @@ public sealed partial class FamilySync
         if (leavers.Count > 0 && LeadAdmin(incoming) == Me)
         {
             ctx.NeedsRotation = true;
+        }
+
+        if (merged)
+        {
+            await _store.SaveChangeAsync(change, ct); // the record this one builds on
+            _session.Stamp(incoming);
+            await _families.SaveAsync(incoming, ct);
+            await _events.PublishAsync(new VaultChange(incoming.Id, RecordType.Family, incoming.Id), ct); // signs + queues the merged record
         }
 
         return true;

@@ -14,6 +14,8 @@ public sealed record MemberRow(string MemberId, string Name, string Detail, bool
 
 public sealed record PendingJoinRow(string MemberId, string Name, string SafetyCode);
 
+public sealed record AdminRequestRow(string MemberId, string Name, string Detail, bool CanAgree);
+
 /// <summary>
 /// The family (J2, J13): who's in it and when each phone was last seen, inviting (QR in person, or a message with
 /// approval + safety code), approving join requests, removing members, leaving, other families, sync status.
@@ -31,6 +33,17 @@ public sealed partial class FamilyViewModel(VaultHost host, AppSettings settings
 
     [ObservableProperty]
     public partial bool IsAdmin { get; set; }
+
+    /// <summary>Every member can invite once their own join is complete.</summary>
+    [ObservableProperty]
+    public partial bool CanInvite { get; set; }
+
+    /// <summary>This phone is the only admin of a family with others in it: suggest a second one.</summary>
+    [ObservableProperty]
+    public partial bool IsOnlyAdmin { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanAskToBeAdmin { get; set; }
 
     [ObservableProperty]
     public partial string Status { get; set; } = "";
@@ -51,11 +64,15 @@ public sealed partial class FamilyViewModel(VaultHost host, AppSettings settings
 
     public ObservableCollection<PendingJoinRow> Pending { get; } = [];
 
+    public ObservableCollection<AdminRequestRow> AdminRequests { get; } = [];
+
     public async Task LoadAsync()
     {
         var s = host.Services;
         Members.Clear();
         Pending.Clear();
+        AdminRequests.Clear();
+        CanInvite = IsOnlyAdmin = CanAskToBeAdmin = false;
         var id = await importer.CurrentFamilyAsync();
         _family = id is null ? null : await s.Families.GetAsync(id);
         HasFamily = _family is not null;
@@ -88,6 +105,17 @@ public sealed partial class FamilyViewModel(VaultHost host, AppSettings settings
         {
             Pending.Add(new PendingJoinRow(join.Member.MemberId, join.Member.DisplayName, join.SafetyCode));
         }
+
+        var requests = await s.Sync.AdminRequestsAsync(_family.Id);
+        foreach (var request in requests)
+        {
+            AdminRequests.Add(new AdminRequestRow(
+                request.CandidateId, request.Name, string.Format(AppResources.Family_AdminRequestDetail, request.Approvals, request.Needed), !IsAdmin && !request.ApprovedByMe));
+        }
+
+        CanInvite = FamilySync.Admitted(_family) && !await s.Sync.IsRemovedAsync(_family.Id);
+        IsOnlyAdmin = IsAdmin && _family.ActiveMembers.Count() > 1 && _family.ActiveMembers.Count(m => m.Role == MemberRole.Admin) == 1;
+        CanAskToBeAdmin = !IsAdmin && CanInvite && requests.All(r => r.CandidateId != me);
 
         var last = await s.Sync.LastSyncAsync(_family.Id);
         Status = !FamilySync.Admitted(_family) ? AppResources.Family_WaitingAdmission
@@ -203,6 +231,57 @@ public sealed partial class FamilyViewModel(VaultHost host, AppSettings settings
         host.Services.Session.Stamp(_family);
         await host.Services.Families.SaveAsync(_family);
         await host.Services.Events.PublishAsync(new Core.Vault.VaultChange(_family.Id, Core.Vault.RecordType.Family, _family.Id));
+        await LoadAsync();
+    }
+
+    [RelayCommand]
+    private async Task AskToBeAdminAsync()
+    {
+        if (_family is null)
+        {
+            return;
+        }
+
+        if (await host.Services.Sync.VotesNeededAsync(_family.Id) is not { } needed)
+        {
+            await dialogs.AlertAsync(AppResources.Family_AdminLost, AppResources.Family_AdminLostNoOne);
+            return;
+        }
+
+        if (await dialogs.ConfirmAsync(
+                AppResources.Family_AdminLost, string.Format(AppResources.Family_AdminLostText, needed), AppResources.Family_AdminLostAsk))
+        {
+            await VoteAsync(s => s.RequestAdminAsync(_family.Id));
+            Dialogs.Toast(AppResources.Family_AdminLostSent);
+        }
+    }
+
+    [RelayCommand]
+    private async Task AgreeAdminAsync(AdminRequestRow row)
+    {
+        if (_family is not null
+            && await dialogs.ConfirmAsync(string.Format(AppResources.Family_AdminRequest, row.Name), string.Format(AppResources.Family_AdminRequestText, row.Name), AppResources.Family_AdminAgree))
+        {
+            await VoteAsync(s => s.ApproveAdminAsync(_family.Id, row.MemberId));
+        }
+    }
+
+    private async Task VoteAsync(Func<FamilySync, Task> vote)
+    {
+        IsBusy = true;
+        try
+        {
+            await vote(host.Services.Sync);
+        }
+        catch (FamilyRuleException ex)
+        {
+            await dialogs.AlertAsync(AppResources.Family_AdminLost, ex.Message);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+
         await LoadAsync();
     }
 

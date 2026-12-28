@@ -13,7 +13,7 @@ Goal: **more secure than Use It Before** (D52). Use It Before already has end-to
 | T2 | Phone unlocked but the app is opened by someone else | App lock (biometric or phone PIN) on start and after 60 s in background (configurable); FLAG_SECURE hides the app in the recents screen |
 | T3 | Relay operator / network eavesdropper | AES-256-GCM end-to-end; HTTPS only; random topic; size padding. The relay sees only ciphertext, timing and IP. |
 | T4 | Someone guesses or learns the topic and posts junk or replays | Signatures from known member keys; replay check by sequence number; invalid messages are dropped silently |
-| T5 | Invite text intercepted (e.g. leaked from a WhatsApp chat) | Remote invites contain **no family key**, only a one-time join secret. Admin approval with a **safety code** comparison is required, and invites are single-use with a 24 h expiry. |
+| T5 | Invite text intercepted (e.g. leaked from a WhatsApp chat) | Remote invites contain **no family key**, only a one-time join secret. The inviting member's approval with a **safety code** comparison is required, and invites are single-use with a 24 h expiry. |
 | T6 | Removed member keeps reading | Key + topic rotation on removal; new keys are sealed only to the remaining members. Already-synced data can't be taken back (the UI says so). |
 | T7 | A member forges records as someone else | Every change is signed by its author's device key; republishers forward the original signature |
 | T8 | Malicious file shared into the app | File type detected by magic bytes (not file name); size limits; PDFs rendered with Android's sandboxed `PdfRenderer`; no scripts executed; PdfPig only extracts text |
@@ -45,7 +45,7 @@ Recovery code (generated once, 128 bits, shown as 8 groups of 4 Crockford-Base32
 QR = `{familyId, name, relayServer, topic, epoch, familyKey, inviterMemberId, inviterSigningKey, expiresAt}`. The joiner stores the data and publishes a signed `join` message announcing its public keys. All phones show "Asha joined".
 
 **Remote invite (text via WhatsApp/SMS):**
-1. The admin creates an invite: `{familyId, name, relayServer, joinTopic(random, temporary), joinSecret, adminAgreementKey, expiresAt}`. **There is no family key in the text.**
+1. A member (called admin below; any member since C-035) creates an invite: `{familyId, name, relayServer, joinTopic(random, temporary), joinSecret, adminAgreementKey, expiresAt}`. **There is no family key in the text.**
 2. The joiner publishes to the join topic: its public keys + name, sealed to the admin's agreement key with ECDH, and authenticated with the join secret.
 3. Both phones show a **6-digit safety code** = hash(adminKey, joinerKey, joinSecret). They compare it by phone call or in person.
 4. The admin taps *Approve* → the family key + topic are sealed to the joiner's agreement key → the joiner is in. The join topic is abandoned.

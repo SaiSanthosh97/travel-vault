@@ -144,7 +144,8 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
                 ctx.Relay = _relays.For(ctx.Family.RelayServer);
             }
 
-            if (ctx.Family.IsAdmin(Me))
+            await Step(ctx, () => BecomeAdminIfApprovedAsync(ctx, cancellationToken));
+            if (Admitted(ctx.Family))
             {
                 await Step(ctx, () => CheckRemoteJoinRequestsAsync(ctx.Family, cancellationToken));
             }
@@ -300,7 +301,7 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
             case Kinds.FileChunk when envelope.BodyAs<FileChunkBody>() is { } chunk:
                 await HandleChunkAsync(ctx, chunk, message.AttachmentUrl, epoch.Value, ct);
                 break;
-            case Kinds.Rekey when envelope.BodyAs<RekeyBody>() is { } rekey && ctx.Family.IsAdmin(envelope.From):
+            case Kinds.Rekey when envelope.BodyAs<RekeyBody>() is { } rekey && (ctx.Family.IsAdmin(envelope.From) || await IsVotedAdminAsync(ctx.Family, envelope.From, ct)):
                 await HandleRekeyAsync(ctx, topic, sender, rekey, ct);
                 break;
         }
@@ -413,6 +414,15 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
                 break;
             case RecordType.Family:
                 (type, payload, version) = (FamilyType, Json(family), family.Version);
+                if (family.IsAdmin(Me))
+                {
+                    await SetAcceptedAsync(family, cancellationToken);
+                }
+                else
+                {
+                    await KeepBaseAsync(family, cancellationToken);
+                }
+
                 break;
             default:
                 return;
@@ -442,10 +452,11 @@ public sealed partial class FamilySync : IVaultChangeHandler, IFileRequester
 
     private async Task PublishChangesAsync(Cycle ctx, IReadOnlyList<SignedChange> changes, string? forRequest, CancellationToken ct)
     {
+        // Votes, then the last admin record: what follows is checked against them.
         var key = await CurrentKeyAsync(ctx.Family, ct);
         var probe = (IReadOnlyList<SignedChange> batch) =>
             WireCodec.Fits(Envelope.Create(ctx.Family.Id, Me, 9_999_999_999, HybridTimestamp.Zero, Kinds.Changes, new ChangesBody([.. batch], forRequest)), key, _session.DeviceKeys);
-        foreach (var batch in WireCodec.Batch(changes, probe))
+        foreach (var batch in WireCodec.Batch([.. changes.OrderBy(c => c.Type switch { VoteType => 0, BaseType => 1, _ => 2 })], probe))
         {
             await PublishAsync(ctx, Kinds.Changes, new ChangesBody([.. batch], forRequest), ct);
         }
